@@ -1,5 +1,8 @@
 /*
  * $Log: mpdev.c,v $
+ * Revision 1.30  2026-11-23 21:18:56+05:30  Cprogrammer
+ * fixed compiler warnings
+ *
  * Revision 1.29  2025-01-26 16:45:53+05:30  Cprogrammer
  * fix gcc14 errors
  *
@@ -130,7 +133,7 @@
 #include <pathexec.h>
 
 #ifndef	lint
-static char     sccsid[] = "$Id: mpdev.c,v 1.29 2025-01-26 16:45:53+05:30 Cprogrammer Exp mbhangui $";
+static char     sccsid[] = "$Id: mpdev.c,v 1.30 2026-11-23 21:18:56+05:30 Cprogrammer Exp mbhangui $";
 #endif
 
 #define PAUSE_STATE   1
@@ -1326,9 +1329,8 @@ main(int argc, char **argv)
 }
 
 void
-getversion_mpdev_C()
+getversion_mpdev_C(void)
 {
-	static char    *x = "$Id: mpdev.c,v 1.29 2025-01-26 16:45:53+05:30 Cprogrammer Exp mbhangui $";
-
-	x++;
+	static char    *x = "$Id: mpdev.c,v 1.30 2026-11-23 21:18:56+05:30 Cprogrammer Exp mbhangui $";
+	(void) x;
 }

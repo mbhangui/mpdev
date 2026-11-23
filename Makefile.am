@@ -40,7 +40,7 @@ mpdev_LDADD = $(LIB_QMAIL)
 mpdev_update_SOURCES = mpdev_update.c
 mpdev_update_LDADD = $(LIB_QMAIL) $(LIB_SQLITE3)
 
-mpdev_cleanup_SOURCES = mpdev_cleanup.c replacestr.c
+mpdev_cleanup_SOURCES = mpdev_cleanup.c
 mpdev_cleanup_LDADD = $(LIB_QMAIL) $(LIB_SQLITE3)
 
 edit = sed \
