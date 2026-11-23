@@ -42,7 +42,21 @@ jobs:
         path: libqmail
 
     - name: install_qmail
-      run: cd libqmail;env CPPFLAGS="-I/usr/local/opt/openssl@1.1/include" LDFLAGS="-L/usr/local/opt/openssl@1.1/lib" ./default.configure; env CPPFLAGS="-I/usr/local/opt/openssl@1.1/include" LDFLAGS="-L/usr/local/opt/openssl@1.1/lib" make; sudo make install-strip
+      run: |
+        if [ "${OS}" = "macos-latest" ] ; then
+          # Dynamically fetch base paths for Homebrew dependencies
+          OPENSSL_PREFIX=$(brew --prefix openssl@3)
+
+          # Combine both paths cleanly into your compilation flags
+          export CPPFLAGS="-I${OPENSSL_PREFIX}/include"
+          export LDFLAGS="-L${OPENSSL_PREFIX}/lib"
+        fi
+        cd libqmail
+        ./default.configure
+        make
+        sudo make install-strip
+      env:
+        OS: ${{ matrix.host }}
     - name: build_mpdev
       run: |
         cd main; ./default.configure; make
