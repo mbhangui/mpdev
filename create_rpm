@@ -132,9 +132,9 @@ echo -n "Build RPM for mpdev-"$version"-1."$release" (Y/N) - "
 read key
 if [ " $key" = " Y" -o " $key" = " y" ] ; then
 	tmprel=`cat mpdev/conf-release 2>/dev/null`
-	if [ ! " $tmprel" = " 1.$release" ] ; then
+	if [ ! " $tmprel" = " $release" ] ; then
 		cd mpdev
-		echo 1.$release > conf-release
+		echo $release > conf-release
 		make -s mpdev.spec
 		cp mpdev.spec /tmp
 		make -C debian -s
