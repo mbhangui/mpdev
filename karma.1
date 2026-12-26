@@ -39,10 +39,6 @@ song's karma by any value as per your whims and fancy.
 Known values for OPTION are:
 
 .EX
---love
-  mark scrobble as loved on lastfm, librefm. If this option is given, all
-  other options are ignored
-
 --value=karma_value
   Set karma to karma_value. If not set, karma_value is set as 50
 
@@ -75,6 +71,17 @@ Known values for OPTION are:
   --rating=6  means gons with ratings = 6
   --rating>=6 means gons with ratings > or = 6
   --rating>6  means gons with ratings > 6
+
+--loved=0|1
+  Find songs that are loved (1) or not loved (0)
+
+--love
+  Mark song (specified by --uri, --id, or currently playing) as loved (1)
+  If this option is given, all other options are ignored
+
+--unlove
+  Mark song (specified by --uri, --id, or currently playing) as unloved (0)
+  If this option is given, all other options are ignored
 
 --artist=Artist
   Find songs with Artist exactly matching 'Artist'

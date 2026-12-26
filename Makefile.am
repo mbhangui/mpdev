@@ -101,10 +101,6 @@ mpdev_rename: mpdev_rename.in
 	$(edit) $@.in > $@
 	chmod +x $@
 
-create_stats: create_stats.in
-	$(edit) $@.in > $@
-	chmod +x $@
-
 player: player.in
 	$(edit) $@.in > $@
 	chmod +x $@

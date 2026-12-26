@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# $Id: karma.in,v 1.14 2024-12-23 19:08:21+05:30 Cprogrammer Exp mbhangui $
+# $Id: karma.in,v 1.16 2026-12-26 08:45:02+05:30 Cprogrammer Exp mbhangui $
 #
 
 get_mpd_conf_value()
@@ -60,7 +60,19 @@ Known values for OPTION are:
   --rating =6  means gons with ratings equal to 6
   --rating >=6 means gons with ratings greater than or equal to 6
   --rating >6  means gons with ratings greater than 6
- 
+
+-l
+--loved=0|1
+  Find songs that are loved (1) or not loved (0)
+
+--love
+  Mark song (specified by --uri, --id, or currently playing) as loved (1)
+  If this option is given, all other options are ignored
+
+--unlove
+  Mark song (specified by --uri, --id, or currently playing) as unloved (0)
+  If this option is given, all other options are ignored
+
 -a Artist
 --artist=Artist
   Find songs with Artist exactly matching 'Artist'
@@ -96,7 +108,7 @@ case "$OS" in
 	getopt=getopt
 	;;
 esac
-OPTS=`$getopt -o v:u:i:k:a:p:r:h --long value:,uri:,id:,karma:,artist:,artistany,playcount:,rating:,query,love,unlove,help -- "$@"`
+OPTS=`$getopt -o v:u:i:k:a:p:r:l:h --long value:,uri:,id:,karma:,artist:,artistany,playcount:,rating:,loved:,query,love,unlove,help -- "$@"`
 if [ $? -ne 0 ] ; then
 	usage 1
 fi
@@ -132,12 +144,17 @@ while true; do
 			else
 				rating="rating=$2" ; shift 2 ;
 			fi ;;
+		-l|--loved)
+			if [ "$2" != "0" -a "$2" != "1" ] ; then
+				echo "loved value must be 0 or 1" 1>&2; usage 1;
+			fi
+			loved="loved=$2" ; shift 2 ;;
 		--query)
-			do_update=0; shift 1;;
+			do_update=0; shift;;
 		--love)
-			scrobble_love=1; shift 1;;
+			scrobble_love=1; shift;;
 		--unlove)
-			scrobble_unlove=1; shift 1;;
+			scrobble_unlove=1; shift;;
 		-h|--help)
 			usage 0 ;;
 		--) shift; break;;
@@ -148,10 +165,12 @@ done
 }
 
 song_id=""
+song_uri=""
 karma=""
 artist=""
 rating=""
 play_counts=""
+loved=""
 do_update=1
 scrobble_love=0
 scrobble_unlove=0
@@ -192,47 +211,34 @@ sql_query_update="UPDATE song set karma=$karma_val "
 first_condition=""
 
 if [ $scrobble_love -eq 1 -o $scrobble_unlove -eq 1 ] ; then
-	song_uri=$(mpc current -f %file% | sed -e "s{'{''{g")
-	if [ -z "$song_uri" ] ; then
-		echo "No song playing and no options given" 1>&2
-		exit 1
+	if [ $scrobble_love -eq 1 ] ; then
+		love_val=1
+	else
+		love_val=0
 	fi
-	sql_query_s="SELECT title, artist, album FROM song WHERE uri='${song_uri}'"
-	sqlite3 -noheader -batch $stats_file "$sql_query_s" | while IFS='|' read track artist album
-	do
-		tty -s
-		ret=$?
-		if [ $scrobble_love -eq 1 ] ; then
-			echo "marking scrobble as loved on lastfm"
-			if [ $ret -eq 0 ] ; then
-				lastfm-scrobbler --love --artist="$artist" --track="$track" --album="$album"
-			else
-				lastfm-scrobbler --love --artist="$artist" --track="$track" --album="$album" > /dev/null
-			fi
-			echo "marking scrobble as loved on librefm"
-			if [ $ret -eq 0 ] ; then
-				librefm-scrobbler --love --artist="$artist" --track="$track" --album="$album"
-			else
-				librefm-scrobbler --love --artist="$artist" --track="$track" --album="$album" > /dev/null
-			fi
-		else
-			echo "marking scrobble as unloved on lastfm"
-			if [ $ret -eq 0 ] ; then
-				lastfm-scrobbler --unlove --artist="$artist" --track="$track" --album="$album"
-			else
-				lastfm-scrobbler --unlove --artist="$artist" --track="$track" --album="$album" > /dev/null
-			fi
-			echo "marking scrobble as unloved on librefm"
-			if [ $ret -eq 0 ] ; then
-				librefm-scrobbler --unlove --artist="$artist" --track="$track" --album="$album"
-			else
-				librefm-scrobbler --unlove --artist="$artist" --track="$track" --album="$album" > /dev/null
-			fi
+	if [ -n "$song_id" ] ; then
+		sqlite3 -column -header "$stats_file" "SELECT loved, id, uri FROM song WHERE id='$song_id';"
+		sqlite3 -batch "$stats_file" "UPDATE song SET loved=$love_val WHERE id='$song_id';"
+		sqlite3 -column -noheader "$stats_file" "SELECT printf('%5d', loved), id, uri FROM song WHERE id='$song_id';"
+		exit 0
+	fi
+	if [ -z "$song_uri" -o "$song_uri" = "current" ] ; then
+		song_uri=$(mpc current -f %file% | sed -e "s{'{''{g")
+		if [ -z "$song_uri" ] ; then
+			echo "No song playing and no --uri or --id given" 1>&2
+			exit 1
 		fi
-	done
+	else
+		song_uri=$(echo "$song_uri" | sed -e "s{'{''{g")
+	fi
+
+	sqlite3 -column -header "$stats_file" "SELECT loved, id, uri FROM song WHERE uri='${song_uri}';"
+	sqlite3 -batch "$stats_file" "UPDATE song SET loved=$love_val WHERE uri='${song_uri}';"
+	sqlite3 -column -noheader "$stats_file" "SELECT printf('%5d', loved), id, uri FROM song WHERE uri='${song_uri}';"
 	exit 0
 fi
-if [ -z "$song_uri" -a -z "$song_id" -a -z "$artist" -a -z "$rating" -a -z "$play_counts" -a -z "$karma" ] ; then
+
+if [ -z "$song_uri" -a -z "$song_id" -a -z "$artist" -a -z "$rating" -a -z "$play_counts" -a -z "$karma" -a -z "$loved" ] ; then
 	song_uri=$(mpc current -f %file% | sed -e "s{'{''{g")
 	if [ -z "$song_uri" ] ; then
 		echo "No song playing and no options given" 1>&2
@@ -325,6 +331,18 @@ if [ -n "$karma" ] ; then
 	sql_query_s="$sql_query_s karma=$karma"
 	sql_query_u="$sql_query_u karma=$karma"
 fi
+if [ -n "$loved" ] ; then
+	if [ -z "$first_condition" ] ; then
+		sql_query_s="$sql_query_select WHERE"
+		sql_query_u="$sql_query_update WHERE"
+		first_condition=1
+	elif [ -n "$first_condition" ] ; then
+		sql_query_s="$sql_query_s AND"
+		sql_query_u="$sql_query_u AND"
+	fi
+	sql_query_s="$sql_query_s $loved"
+	sql_query_u="$sql_query_u $loved"
+fi
 if [ $do_update -eq 1 -a -n "$karma_val" ] ; then
 	/usr/bin/sqlite3 -column -header "$stats_file" "$sql_query_s";
 	/usr/bin/sqlite3 "$stats_file" "$sql_query_u";
@@ -335,6 +353,12 @@ fi
 exit 0
 #
 # $Log: karma.in,v $
+# Revision 1.16  2026-12-26 08:45:02+05:30  Cprogrammer
+# added --love, --unlove feature
+#
+# Revision 1.15  2026-12-25 11:08:17+05:30  Cprogrammer
+# added --loved=0|1 option
+#
 # Revision 1.14  2024-12-23 19:08:21+05:30  Cprogrammer
 # fix for darwin
 #

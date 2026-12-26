@@ -1,6 +1,9 @@
 #!/bin/sh
 # 
 # $Log: mpdplaylist.in,v $
+# Revision 1.24  2026-12-25 11:10:23+05:30  Cprogrammer
+# added -loved=0|1 option
+#
 # Revision 1.23  2025-11-22 18:56:44+05:30  Cprogrammer
 # fixed --karma for <= and >= options
 # allow <, >, <= and >= options for --new option
@@ -72,7 +75,7 @@
 # Initial revision
 #
 #
-# $Id: mpdplaylist.in,v 1.23 2025-11-22 18:56:44+05:30 Cprogrammer Exp mbhangui $
+# $Id: mpdplaylist.in,v 1.24 2026-12-25 11:10:23+05:30 Cprogrammer Exp mbhangui $
 #
 
 get_mpd_conf_value()
@@ -148,6 +151,9 @@ Known values for OPTION are:
   --karma=50  means songs with karma equal to 50
   --karma>=50 means songs with karma greater than or equal to 50
   --karma>50  means songs with karma greater than 50
+
+--loved=0|1
+  Find songs that are loved (1) or not loved (0)
 
 --playcount=exp
   Find songs with playcounts as per expression. e.g.
@@ -308,6 +314,13 @@ while test $# -gt 0; do
 	--minrating=*)
 	minrate=$optval
 	;;
+	--loved=*)
+	if [ "$optval" != "0" -a "$optval" != "1" ] ; then
+		echo "loved value must be 0 or 1" 1>&2
+		usage 1
+	fi
+	loved=$optval
+	;;
 	--artist=*)
 	exact=1
 	artist=$(echo "$optval"| sed "s/ /_/g")
@@ -398,6 +411,7 @@ includeartist=""
 excludeartist=""
 artist=""
 minrate=""
+loved=""
 oldfirst=0
 sort_popular=0
 dummy=0
@@ -564,6 +578,15 @@ if [ -n "$minrate" ] ; then
 		sql_query="$sql_query rating >= $minrate"
 	fi
 fi
+if [ -n "$loved" ] ; then
+	if [ -z "$first_condition" ] ; then
+		sql_query="$sql_query WHERE"
+		first_condition=1
+	elif [ -n "$first_condition" ] ; then
+		sql_query="$sql_query AND"
+	fi
+	sql_query="$sql_query loved = $loved"
+fi
 if [ -n "$artist" ] ; then
 	if [ -z "$first_condition" ] ; then
 		sql_query="$sql_query WHERE"
@@ -683,7 +706,7 @@ if [ $limit -gt 0 ] ; then
 		sql_query="$sql_query limit $limit"
 fi
 if [ -z "$fromyear" -a -z "$toyear" -a -z "$includegenre" -a -z "$excludegenre" \
-	-a -z "$includeartist" -a -z "$excludeartist" -a -z "$minrate" \
+	-a -z "$includeartist" -a -z "$excludeartist" -a -z "$minrate" -a -z "$loved" \
 	-a -z "$artist" -a -z "$daysadded" -a -z "$daysheard" -a -z "$daysnotheard" \
 	-a -z "$play_counts" -a -z "$karma" ] ; then
 	echo "No options given and no default usage configuration found" 1>&2

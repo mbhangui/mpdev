@@ -59,11 +59,11 @@ running lastfm-scrobbler and librefm-scrobbler one time. You can disable
 scrobbling by setting DISABLE_SCROBBLE environment variable
 .sp -1
 .IP \[bu]
-updates play counts in the sqlite stats.db. All db updates get disabled if
-you set \fBNO_DB_UPDATE\fR environment variable.
+updates play counts and karma in the sqlite stats.db. All db updates get
+disabled if you set \fBNO_DB_UPDATE\fR environment variable.
 .sp -1
 .IP \[bu]
-Synchronizes the ratings in the sticker (sqlite). It also initializes the
+Synchronizes the ratings in the sqlite sticker.db. It also initializes the
 rating to 3 when you play an unrated song. All db updates get disabled if
 you set \fBNO_DB_UPDATE\fR environment variable.
 .PP
@@ -210,6 +210,7 @@ OUTPUT_2_STATE=disabled
 \f[B]lastfm-scrobbler\f[](1),
 \f[B]librefm-scrobbler\f[](1),
 \f[B]karma\f[](1),
+\f[B]songi\f[](1),
 \f[B]mpdev_cleanup\f[](1),
 \f[B]mpdev_rename\f[](1),
 \f[B]mpdev_update\f[](1),

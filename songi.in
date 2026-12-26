@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# $Id: songi.in,v 1.8 2025-01-17 12:13:54+05:30 Cprogrammer Exp mbhangui $
+# $Id: songi.in,v 1.9 2026-12-26 08:47:01+05:30 Cprogrammer Exp mbhangui $
 #
 
 get_mpd_conf_value()
@@ -29,7 +29,7 @@ display_info()
 {
 	turi=`echo $1|sed -e "s{'{''{g"`
 	out=$(mktemp -t mpdevXXXXXXXXXX)
-	Q="SELECT title,play_count,last_played,"
+	Q="SELECT title,play_count,last_played,loved,"
 	Q="$Q rating, karma, duration,"
 	Q="$Q artist, album, track, genre,"
 	Q="$Q date, composer, performer, disc,"
@@ -40,14 +40,25 @@ display_info()
 		-e 's{.*datetime(date_added.*){  Date Added{g' \
 		-e 's{.*datetime(last_modified.*){Last Updated{g' \
 		-e 's{                                     {{g' > $out
-	t1=$(sed -n 3p < $out | awk '{print $3}')
+	# last_played
+	t1=$(sed -n 3p < $out | awk '{print $2}')
 	if [ -z "$t1" ] ; then
 		t1=0
 	fi
 	# play_count
-	t2=$(sed -n 2p < $out | awk '{print $3}')
+	t2=$(sed -n 2p < $out | awk '{print $2}')
 	if [ -z "$t2" ] ; then
 		t2=0
+	fi
+	# loved
+	loved=$(sed -n 4p < $out | awk '{print $2}')
+	if [ -z "$loved" ] ; then
+		loved=0
+	fi
+	if [ $loved -ne 0 ] ; then
+		fav_str="   Favourite: Yes"
+	else
+		fav_str="   Favourite: No"
 	fi
 	if [ $t1 -eq 0 -o $t2 -eq 0 ] ; then
 		last_played="never"
@@ -72,7 +83,7 @@ display_info()
 		fi
 	fi
 	# duration
-	t1=$(sed -n 6p < $out | awk '{print $3}')
+	t1=$(sed -n 7p < $out | awk '{print $2}')
 	hours=$(echo $t1 | awk '{printf("%d\n", ($1%86400)/3600)}')
 	mins=$(echo $t1  | awk '{printf("%d\n", ($1%3600)/60)}')
 	secs=$(echo $t1  | awk '{printf("%d\n", $1%60)}')
@@ -83,6 +94,7 @@ display_info()
 	fi
 	sed \
 		-e "s{last_played.*{Last Played = $last_played{g" \
+		-e "s{.*loved.*{$fav_str{g" \
 		-e "s{duration.*{Duration = $duration{g" < $out
 	/bin/rm -f $out
 }
@@ -199,6 +211,9 @@ do
 done
 #
 # $Log: songi.in,v $
+# Revision 1.9  2026-12-26 08:47:01+05:30  Cprogrammer
+# display loved status from stats.db
+#
 # Revision 1.8  2025-01-17 12:13:54+05:30  Cprogrammer
 # display last played in years, days, hours, minutes, seconds
 #

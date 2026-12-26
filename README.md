@@ -186,12 +186,14 @@ CREATE TABLE IF NOT EXISTS song(
         performer       TEXT,
         disc            TEXT,
         last_played     INTEGER,
+        loved           INTEGER DEFAULT 0,
         karma           INTEGER NOT NULL CONSTRAINT karma_percent CHECK (karma >= 0 AND karma <= 100) DEFAULT 50
 );
 
 CREATE INDEX rating on song(rating);
 CREATE INDEX uri on song(uri);
 CREATE INDEX last_played on song(last_played);
+CREATE INDEX loved on song(loved);
 CREATE INDEX date_added on song(date_added);
 CREATE INDEX last_modified on song(last_modified);
 ```

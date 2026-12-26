@@ -1,5 +1,8 @@
 /*
  * $Log: mpdev_update.c,v $
+ * Revision 1.11  2026-12-26 09:57:41+05:30  Cprogrammer
+ * added loved column to stats.db
+ *
  * Revision 1.10  2025-01-26 16:45:59+05:30  Cprogrammer
  * fix gcc14 errors
  *
@@ -69,7 +72,7 @@
 #include <tcpopen.h>
 
 #ifndef	lint
-static char     sccsid[] = "$Id: mpdev_update.c,v 1.10 2025-01-26 16:45:59+05:30 Cprogrammer Exp mbhangui $";
+static char     sccsid[] = "$Id: mpdev_update.c,v 1.11 2026-12-26 09:57:41+05:30 Cprogrammer Exp mbhangui $";
 #endif
 
 extern char    *strptime(const char *, const char *, struct tm *);
@@ -374,12 +377,12 @@ stats_database_init(char *database, int synch_mode, int journal_in_memory, int t
 	if (db_type == 0) {
 		sql = "CREATE TABLE IF NOT EXISTS song(\n"
         	"id              INTEGER PRIMARY KEY,\n"
-			"play_count      INTEGER DEFAULT 0,\n"
-			"rating          INTEGER DEFAULT 0,\n"
+        	"play_count      INTEGER DEFAULT 0,\n"
+        	"rating          INTEGER DEFAULT 0,\n"
         	"uri             TEXT UNIQUE NOT NULL,\n"
         	"duration        INTEGER,\n"
         	"last_modified   INTEGER,\n"
-			"date_added      INTEGER DEFAULT (strftime('%s','now')),\n"
+        	"date_added      INTEGER DEFAULT (strftime('%s','now')),\n"
         	"artist          TEXT,\n"
         	"album           TEXT,\n"
         	"title           TEXT,\n"
@@ -390,6 +393,7 @@ stats_database_init(char *database, int synch_mode, int journal_in_memory, int t
         	"performer       TEXT,\n"
         	"disc            TEXT,\n"
         	"last_played     INTEGER,\n"
+        	"loved           INTEGER DEFAULT 0,\n"
         	"karma           INTEGER NOT NULL CONSTRAINT karma_percent CHECK (karma >= 0 AND karma <= 100) DEFAULT 50\n"
 		");";
 	} else {
@@ -398,7 +402,7 @@ stats_database_init(char *database, int synch_mode, int journal_in_memory, int t
         	"uri   VARCHAR NOT NULL,\n"
         	"name  VARCHAR NOT NULL,\n"
         	"value VARCHAR NOT NULL,\n"
-			"last_modified INTEGER DEFAULT (strftime('%Y-%m-%d %H:%M:%S:%s','now', 'localtime'))\n"
+        	"last_modified INTEGER DEFAULT (strftime('%Y-%m-%d %H:%M:%S:%s','now', 'localtime'))\n"
 		");";
 	}
 	if (sqlite3_exec(db, sql, 0, 0, &err_msg) != SQLITE_OK) {
@@ -499,6 +503,7 @@ stats_database_end(char *database, sqlite3_stmt *res, int transaction_mode)
 	if (db_type == 0) {
 		sql = "CREATE INDEX IF NOT EXISTS rating        on song(rating);\n"
 			  "CREATE INDEX IF NOT EXISTS uri           on song(uri);\n"
+			  "CREATE INDEX IF NOT EXISTS loved         on song(loved);\n"
 			  "CREATE INDEX IF NOT EXISTS last_played   on song(last_played);\n"
 			  "CREATE INDEX IF NOT EXISTS date_added    on song(date_added);\n"
 			  "CREATE INDEX IF NOT EXISTS last_modified on song(last_modified);";
