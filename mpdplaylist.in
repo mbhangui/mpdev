@@ -1,6 +1,9 @@
 #!/bin/sh
 # 
 # $Log: mpdplaylist.in,v $
+# Revision 1.25  2026-12-27 10:08:01+05:30  Cprogrammer
+# added smart playlist feature
+#
 # Revision 1.24  2026-12-25 11:10:23+05:30  Cprogrammer
 # added -loved=0|1 option
 #
@@ -75,13 +78,336 @@
 # Initial revision
 #
 #
-# $Id: mpdplaylist.in,v 1.24 2026-12-25 11:10:23+05:30 Cprogrammer Exp mbhangui $
+# $Id: mpdplaylist.in,v 1.25 2026-12-27 10:08:01+05:30 Cprogrammer Exp mbhangui $
 #
 
 get_mpd_conf_value()
 {
   grep "^$1" @sysconfdir@/mpd.conf|awk '{print $2}' | \
   sed -e 's{"{{g'
+}
+
+SMART_CONF="$HOME/.mpdev/smartplaylist.conf"
+
+load_smart_conf()
+{
+	SMART_ENABLED=0
+	SMART_TRIGGER_N=5
+	SMART_ADD_M=10
+	SMART_PCT_LOVED=40
+	SMART_PCT_RATED=40
+	SMART_PCT_UNPLAYED=20
+	SMART_MIN_KARMA=60
+	SMART_MIN_RATING=8
+	SMART_MIN_RATING_KARMA=45
+	SMART_LOVED_DAYS_MODE="none"
+	SMART_LOVED_DAYS=0
+	SMART_RATED_DAYS_MODE="none"
+	SMART_RATED_DAYS=0
+	SMART_MPD_HOST="localhost"
+
+	if [ -f "$SMART_CONF" ] ; then
+		. "$SMART_CONF"
+	fi
+}
+
+save_smart_conf()
+{
+	mkdir -p "$HOME/.mpdev"
+	cat > "$SMART_CONF" <<EOF
+# Smart Playlist / Auto-DJ Configuration for mpdplaylist
+SMART_ENABLED=$SMART_ENABLED
+SMART_TRIGGER_N=$SMART_TRIGGER_N
+SMART_ADD_M=$SMART_ADD_M
+SMART_PCT_LOVED=$SMART_PCT_LOVED
+SMART_PCT_RATED=$SMART_PCT_RATED
+SMART_PCT_UNPLAYED=$SMART_PCT_UNPLAYED
+SMART_MIN_KARMA=$SMART_MIN_KARMA
+SMART_MIN_RATING=$SMART_MIN_RATING
+SMART_MIN_RATING_KARMA=$SMART_MIN_RATING_KARMA
+SMART_LOVED_DAYS_MODE="$SMART_LOVED_DAYS_MODE"
+SMART_LOVED_DAYS=$SMART_LOVED_DAYS
+SMART_RATED_DAYS_MODE="$SMART_RATED_DAYS_MODE"
+SMART_RATED_DAYS=$SMART_RATED_DAYS
+SMART_MPD_HOST="$SMART_MPD_HOST"
+EOF
+	echo "Saved configuration to $SMART_CONF"
+}
+
+prompt_val()
+{
+	_label="$1"
+	_default="$2"
+	printf "%s [%s]: " "$_label" "$_default" 1>&2
+	read _ans
+	if [ -z "$_ans" ] ; then
+		echo "$_default"
+	else
+		echo "$_ans"
+	fi
+}
+
+configure_smart_playlist()
+{
+	load_smart_conf
+	echo "=== Smart Playlist / Auto-DJ Configuration ==="
+	echo "(Press ENTER to keep the current value in brackets)"
+	echo ""
+
+	_en=$(prompt_val "Enable Smart Playlist Auto-Refill? (1=on, 0=off)" "$SMART_ENABLED")
+	case "$_en" in
+		1|on|ON|yes|YES) SMART_ENABLED=1 ;;
+		*) SMART_ENABLED=0 ;;
+	esac
+
+	SMART_TRIGGER_N=$(prompt_val "Refill trigger N (refill when remaining queue < N)" "$SMART_TRIGGER_N")
+	SMART_ADD_M=$(prompt_val "Batch size M (number of songs to add per refill)" "$SMART_ADD_M")
+
+	echo ""
+	echo "--- Song Mix Percentages (I + J + K <= 100) ---"
+	SMART_PCT_LOVED=$(prompt_val "I: % of Loved songs (loved=1)" "$SMART_PCT_LOVED")
+	SMART_PCT_RATED=$(prompt_val "J: % of High-Karma / High-Rated songs" "$SMART_PCT_RATED")
+	SMART_PCT_UNPLAYED=$(prompt_val "K: % of Never-Played songs (play_count=0)" "$SMART_PCT_UNPLAYED")
+
+	_sum=$(expr "$SMART_PCT_LOVED" + "$SMART_PCT_RATED" + "$SMART_PCT_UNPLAYED" 2>/dev/null)
+	if [ -z "$_sum" ] || [ "$_sum" -gt 100 ] || [ "$_sum" -lt 0 ] ; then
+		echo "ERROR: I + J + K must be between 0 and 100 (got $_sum)" 1>&2
+		exit 1
+	fi
+
+	echo ""
+	echo "--- Karma & Rating Thresholds (Karma trumps Rating) ---"
+	SMART_MIN_KARMA=$(prompt_val "Minimum Karma to qualify automatically" "$SMART_MIN_KARMA")
+	SMART_MIN_RATING=$(prompt_val "Minimum Rating (0-10) when Karma < $SMART_MIN_KARMA" "$SMART_MIN_RATING")
+	SMART_MIN_RATING_KARMA=$(prompt_val "Minimum Karma floor for Rated songs (prevents skipped songs)" "$SMART_MIN_RATING_KARMA")
+
+	echo ""
+	echo "--- Recency Filter for Bucket I (Loved) ---"
+	echo "  none   = no date filter"
+	echo "  heard  = played in the last X days"
+	echo "  notheard = NOT played in the last Y days"
+	SMART_LOVED_DAYS_MODE=$(prompt_val "Bucket I date mode (none/heard/notheard)" "$SMART_LOVED_DAYS_MODE")
+	if [ "$SMART_LOVED_DAYS_MODE" = "heard" ] ; then
+		SMART_LOVED_DAYS=$(prompt_val "Played within last X days" "$SMART_LOVED_DAYS")
+	elif [ "$SMART_LOVED_DAYS_MODE" = "notheard" ] ; then
+		SMART_LOVED_DAYS=$(prompt_val "Not played within last Y days" "$SMART_LOVED_DAYS")
+	else
+		SMART_LOVED_DAYS_MODE="none"
+		SMART_LOVED_DAYS=0
+	fi
+
+	echo ""
+	echo "--- Recency Filter for Bucket J (High-Karma / Rated) ---"
+	SMART_RATED_DAYS_MODE=$(prompt_val "Bucket J date mode (none/heard/notheard)" "$SMART_RATED_DAYS_MODE")
+	if [ "$SMART_RATED_DAYS_MODE" = "heard" ] ; then
+		SMART_RATED_DAYS=$(prompt_val "Played within last X days" "$SMART_RATED_DAYS")
+	elif [ "$SMART_RATED_DAYS_MODE" = "notheard" ] ; then
+		SMART_RATED_DAYS=$(prompt_val "Not played within last Y days" "$SMART_RATED_DAYS")
+	else
+		SMART_RATED_DAYS_MODE="none"
+		SMART_RATED_DAYS=0
+	fi
+
+	SMART_MPD_HOST=$(prompt_val "MPD host" "$SMART_MPD_HOST")
+	echo ""
+	save_smart_conf
+}
+
+build_days_clause()
+{
+	_mode="$1"
+	_days="$2"
+	if [ "$_mode" = "heard" ] && [ "$_days" -gt 0 ] 2>/dev/null ; then
+		_now=$(date +'%s')
+		_cutoff=$(expr "$_now" - "$_days" \* 86400)
+		echo "AND last_played >= $_cutoff"
+	elif [ "$_mode" = "notheard" ] && [ "$_days" -gt 0 ] 2>/dev/null ; then
+		_now=$(date +'%s')
+		_cutoff=$(expr "$_now" - "$_days" \* 86400)
+		echo "AND (last_played < $_cutoff OR last_played IS NULL OR last_played = 0)"
+	else
+		echo ""
+	fi
+}
+
+run_smart_refill()
+{
+	load_smart_conf
+	if [ -n "$mpd_host" ] ; then
+		_host="$mpd_host"
+	else
+		_host="$SMART_MPD_HOST"
+	fi
+	if [ -z "$_host" ] ; then
+		_host="localhost"
+	fi
+
+	if [ "$SMART_ENABLED" != "1" ] && [ "$force_smart" != "1" ] ; then
+		if [ -n "$verbose" ] ; then
+			echo "Smart playlist is disabled ($SMART_CONF)" 1>&2
+		fi
+		return 0
+	fi
+
+	# Determine remaining tracks in MPD queue (1-based song pos vs playlistlength)
+	_status=$(mpc --host="$_host" status 2>/dev/null)
+	if [ $? -ne 0 ] ; then
+		echo "ERROR: mpc status failed on host $_host" 1>&2
+		return 1
+	fi
+
+	_cur_pos=$(echo "$_status" | awk '/^\[playing\]|^\[paused\]/ { split($2, a, "/"); sub("#", "", a[1]); print a[1]; exit }')
+	_total=$(mpc --host="$_host" playlist 2>/dev/null | wc -l | tr -d ' ')
+	if [ -z "$_total" ] ; then
+		_total=0
+	fi
+	if [ -z "$_cur_pos" ] ; then
+		_remaining=$_total
+	else
+		_remaining=$(expr "$_total" - "$_cur_pos")
+	fi
+
+	if [ "$force_smart" != "1" ] && [ "$_remaining" -ge "$SMART_TRIGGER_N" ] ; then
+		if [ -n "$verbose" ] ; then
+			echo "Queue has $_remaining remaining tracks (>= N=$SMART_TRIGGER_N); skipping refill." 1>&2
+		fi
+		return 0
+	fi
+
+	# Calculate bucket counts for M tracks
+	_m=$SMART_ADD_M
+	_cnt_i=$(expr \( "$_m" \* "$SMART_PCT_LOVED" + 50 \) / 100)
+	_cnt_j=$(expr \( "$_m" \* "$SMART_PCT_RATED" + 50 \) / 100)
+	_cnt_k=$(expr \( "$_m" \* "$SMART_PCT_UNPLAYED" + 50 \) / 100)
+
+	# Adjust rounding drift so _cnt_i + _cnt_j + _cnt_k <= _m
+	while [ $(expr "$_cnt_i" + "$_cnt_j" + "$_cnt_k") -gt "$_m" ] ; do
+		if [ "$_cnt_k" -gt 0 ] ; then
+			_cnt_k=$(expr "$_cnt_k" - 1)
+		elif [ "$_cnt_j" -gt 0 ] ; then
+			_cnt_j=$(expr "$_cnt_j" - 1)
+		elif [ "$_cnt_i" -gt 0 ] ; then
+			_cnt_i=$(expr "$_cnt_i" - 1)
+		fi
+	done
+	_cnt_rem=$(expr "$_m" - "$_cnt_i" - "$_cnt_j" - "$_cnt_k")
+
+	_loved_date_sql=$(build_days_clause "$SMART_LOVED_DAYS_MODE" "$SMART_LOVED_DAYS")
+	_rated_date_sql=$(build_days_clause "$SMART_RATED_DAYS_MODE" "$SMART_RATED_DAYS")
+
+	# Build SQL exclusion list from current MPD queue so songs don't repeat
+	_tmp_dir=$(mktemp -d "${TMPDIR:-/tmp}/mpdsmart.XXXXXX") || return 1
+	trap '/bin/rm -rf "$_tmp_dir"' EXIT INT TERM
+
+	_exclude_sql="$_tmp_dir/exclude.sql"
+	echo "CREATE TEMP TABLE queued_uri (uri TEXT PRIMARY KEY);" > "$_exclude_sql"
+	echo "CREATE TEMP TABLE queued_sig (sig TEXT PRIMARY KEY);" >> "$_exclude_sql"
+
+	mpc --host="$_host" playlist -f '%file%' 2>/dev/null | sed -e "s/'/''/g" | while IFS= read -r _quri ; do
+		[ -z "$_quri" ] && continue
+		echo "INSERT OR IGNORE INTO queued_uri VALUES ('$_quri');" >> "$_exclude_sql"
+		echo "INSERT OR IGNORE INTO queued_sig SELECT LOWER(TRIM(COALESCE(artist,''))) || '|' || LOWER(TRIM(COALESCE(title,''))) FROM song WHERE uri='$_quri' AND title IS NOT NULL AND title != '';" >> "$_exclude_sql"
+	done
+
+	# Karma trumps Rating in Bucket J:
+	# 1. Any track with karma >= SMART_MIN_KARMA qualifies regardless of rating.
+	# 2. Any track with rating >= SMART_MIN_RATING qualifies if karma >= SMART_MIN_RATING_KARMA.
+	_sql_file="$_tmp_dir/pick.sql"
+	cat "$_exclude_sql" > "$_sql_file"
+	cat >> "$_sql_file" <<EOF
+CREATE TEMP TABLE picked (uri TEXT PRIMARY KEY, sig TEXT);
+
+-- Bucket I: Loved tracks (deduplicated by standardized artist+title)
+INSERT OR IGNORE INTO picked (uri, sig)
+SELECT uri, sig FROM (
+	SELECT uri,
+	       LOWER(TRIM(COALESCE(artist,''))) || '|' || LOWER(TRIM(COALESCE(title,''))) AS sig
+	FROM song
+	WHERE loved = 1
+	  $_loved_date_sql
+	  AND uri NOT IN (SELECT uri FROM queued_uri)
+	  AND (LOWER(TRIM(COALESCE(artist,''))) || '|' || LOWER(TRIM(COALESCE(title,'')))) NOT IN (SELECT sig FROM queued_sig)
+	ORDER BY RANDOM()
+)
+GROUP BY CASE WHEN sig = '|' THEN uri ELSE sig END
+LIMIT $_cnt_i;
+
+-- Bucket J: Karma trumps Rating (exclude loved=1 so Bucket I isn't double-counted)
+INSERT OR IGNORE INTO picked (uri, sig)
+SELECT uri, sig FROM (
+	SELECT uri,
+	       LOWER(TRIM(COALESCE(artist,''))) || '|' || LOWER(TRIM(COALESCE(title,''))) AS sig
+	FROM song
+	WHERE loved = 0
+	  AND (
+	        karma >= $SMART_MIN_KARMA
+	        OR (rating >= $SMART_MIN_RATING AND karma >= $SMART_MIN_RATING_KARMA)
+	      )
+	  $_rated_date_sql
+	  AND uri NOT IN (SELECT uri FROM queued_uri)
+	  AND uri NOT IN (SELECT uri FROM picked)
+	  AND (LOWER(TRIM(COALESCE(artist,''))) || '|' || LOWER(TRIM(COALESCE(title,'')))) NOT IN (SELECT sig FROM queued_sig)
+	  AND (LOWER(TRIM(COALESCE(artist,''))) || '|' || LOWER(TRIM(COALESCE(title,'')))) NOT IN (SELECT sig FROM picked)
+	ORDER BY (karma + rating * 3 + ABS(RANDOM() % 25)) DESC
+)
+GROUP BY CASE WHEN sig = '|' THEN uri ELSE sig END
+LIMIT $_cnt_j;
+
+-- Bucket K: Never played tracks
+INSERT OR IGNORE INTO picked (uri, sig)
+SELECT uri, sig FROM (
+	SELECT uri,
+	       LOWER(TRIM(COALESCE(artist,''))) || '|' || LOWER(TRIM(COALESCE(title,''))) AS sig
+	FROM song
+	WHERE play_count = 0
+	  AND (last_played IS NULL OR last_played = 0)
+	  AND uri NOT IN (SELECT uri FROM queued_uri)
+	  AND uri NOT IN (SELECT uri FROM picked)
+	  AND (LOWER(TRIM(COALESCE(artist,''))) || '|' || LOWER(TRIM(COALESCE(title,'')))) NOT IN (SELECT sig FROM queued_sig)
+	  AND (LOWER(TRIM(COALESCE(artist,''))) || '|' || LOWER(TRIM(COALESCE(title,'')))) NOT IN (SELECT sig FROM picked)
+	ORDER BY RANDOM()
+)
+GROUP BY CASE WHEN sig = '|' THEN uri ELSE sig END
+LIMIT $_cnt_k;
+
+-- Remainder (if I + J + K < 100): general weighted pool (karma >= 50)
+INSERT OR IGNORE INTO picked (uri, sig)
+SELECT uri, sig FROM (
+	SELECT uri,
+	       LOWER(TRIM(COALESCE(artist,''))) || '|' || LOWER(TRIM(COALESCE(title,''))) AS sig
+	FROM song
+	WHERE karma >= 50
+	  AND uri NOT IN (SELECT uri FROM queued_uri)
+	  AND uri NOT IN (SELECT uri FROM picked)
+	  AND (LOWER(TRIM(COALESCE(artist,''))) || '|' || LOWER(TRIM(COALESCE(title,'')))) NOT IN (SELECT sig FROM queued_sig)
+	  AND (LOWER(TRIM(COALESCE(artist,''))) || '|' || LOWER(TRIM(COALESCE(title,'')))) NOT IN (SELECT sig FROM picked)
+	ORDER BY RANDOM()
+)
+GROUP BY CASE WHEN sig = '|' THEN uri ELSE sig END
+LIMIT $_cnt_rem;
+
+SELECT uri FROM picked ORDER BY RANDOM();
+EOF
+
+	if [ "$dummy" -eq 1 ] ; then
+		cat "$_sql_file"
+		/bin/rm -rf "$_tmp_dir"
+		trap - EXIT INT TERM
+		return 0
+	fi
+
+	sqlite3 -noheader -batch "$stats_file" < "$_sql_file" > "$_tmp_dir/uris.txt"
+	_added=$(wc -l < "$_tmp_dir/uris.txt" | tr -d ' ')
+	if [ "$_added" -gt 0 ] ; then
+		mpc --host="$_host" add < "$_tmp_dir/uris.txt" >/dev/null
+		if [ -n "$verbose" ] ; then
+			echo "Smart refill added $_added songs (I=$_cnt_i, J=$_cnt_j, K=$_cnt_k, rem=$_cnt_rem) on $_host." 1>&2
+		fi
+	fi
+
+	/bin/rm -rf "$_tmp_dir"
+	trap - EXIT INT TERM
+	return 0
 }
 
 usage()
@@ -196,6 +522,19 @@ Known values for OPTION are:
 --version
 
   output version information
+
+--configure
+  Interactively configure Smart Playlist / Auto-DJ settings (~/.mpdev/smartplaylist.conf)
+
+--smart=on|off|status
+  Enable, disable, or show status of Smart Playlist Auto-DJ
+
+--smart-refill
+  Check remaining MPD queue and append Smart Playlist tracks if below threshold N
+
+--force
+  Force --smart-refill even if disabled or queue >= N
+
 EOF
 exit $1
 }
@@ -383,6 +722,18 @@ while test $# -gt 0; do
 	--play)
 	do_play=1
 	;;
+	--configure)
+	do_configure=1
+	;;
+	--smart=*)
+	smart_action=$optval
+	;;
+	--smart-refill)
+	do_smart_refill=1
+	;;
+	--force)
+	force_smart=1
+	;;
 	--verbose)
 	verbose="-v"
 	;;
@@ -433,10 +784,46 @@ if [ $# -eq 0 -a -f $HOME/.mpdplaylist.options ] ; then
 	options=$(grep -v '^#' -h $HOME/.mpdplaylist.options)
 	set -- $options
 fi
+
+do_configure=0
+smart_action=""
+do_smart_refill=0
+force_smart=0
 process_cmdline "$@"
 if [ -n "$options_file" ] ; then
 	options="$(grep -v '^#' -h $options_file)"
 	eval process_cmdline $options
+fi
+if [ "$do_configure" -eq 1 ] ; then
+	configure_smart_playlist
+	exit 0
+fi
+
+if [ -n "$smart_action" ] ; then
+	load_smart_conf
+	case "$smart_action" in
+		on|ON|1|enable)
+			SMART_ENABLED=1
+			save_smart_conf
+			;;
+		off|OFF|0|disable)
+			SMART_ENABLED=0
+			save_smart_conf
+			;;
+		status|STATUS)
+			echo "Smart Playlist : $([ "$SMART_ENABLED" = "1" ] && echo "ON" || echo "OFF")"
+			echo "Trigger N / Add M : $SMART_TRIGGER_N / $SMART_ADD_M"
+			echo "Mix (I/J/K %)  : Loved=$SMART_PCT_LOVED% | Karma/Rated=$SMART_PCT_RATED% | Unplayed=$SMART_PCT_UNPLAYED%"
+			echo "Karma / Rating : karma>=$SMART_MIN_KARMA OR (rating>=$SMART_MIN_RATING AND karma>=$SMART_MIN_RATING_KARMA)"
+			echo "Loved Date     : $SMART_LOVED_DAYS_MODE ($SMART_LOVED_DAYS days)"
+			echo "Rated Date     : $SMART_RATED_DAYS_MODE ($SMART_RATED_DAYS days)"
+			;;
+		*)
+			echo "Invalid --smart value: $smart_action (use on, off, or status)" 1>&2
+			exit 1
+			;;
+	esac
+	exit 0
 fi
 
 music_dir=$(get_mpd_conf_value music_directory)
@@ -464,7 +851,10 @@ if [ ! -f "$stats_file" ] ; then
   echo "$stats_file: No such file or directory" 1>&2
   exit 1
 fi
-
+if [ "$do_smart_refill" -eq 1 ] ; then
+	run_smart_refill
+	exit $?
+fi
 sql_query="SELECT uri FROM song "
 first_condition=""
 if [ -n "$fromyear" ] ; then

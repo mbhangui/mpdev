@@ -104,3 +104,4 @@ config.guess.BAK
 config.sub.BAK
 configure.BAK
 install-sh.BAK
+fixdupes

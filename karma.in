@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# $Id: karma.in,v 1.16 2026-12-26 08:45:02+05:30 Cprogrammer Exp mbhangui $
+# $Id: karma.in,v 1.17 2026-12-27 10:08:27+05:30 Cprogrammer Exp mbhangui $
 #
 
 get_mpd_conf_value()
@@ -209,6 +209,11 @@ fi
 sql_query_select="SELECT karma, id, uri FROM song "
 sql_query_update="UPDATE song set karma=$karma_val "
 first_condition=""
+if [ -n "$MPD_HOST" ] ; then
+	mpc_cmd="mpc --host=$MPD_HOST"
+else
+	mpc_cmd="mpc"
+fi
 
 if [ $scrobble_love -eq 1 -o $scrobble_unlove -eq 1 ] ; then
 	if [ $scrobble_love -eq 1 ] ; then
@@ -217,24 +222,29 @@ if [ $scrobble_love -eq 1 -o $scrobble_unlove -eq 1 ] ; then
 		love_val=0
 	fi
 	if [ -n "$song_id" ] ; then
-		sqlite3 -column -header "$stats_file" "SELECT loved, id, uri FROM song WHERE id='$song_id';"
-		sqlite3 -batch "$stats_file" "UPDATE song SET loved=$love_val WHERE id='$song_id';"
-		sqlite3 -column -noheader "$stats_file" "SELECT printf('%5d', loved), id, uri FROM song WHERE id='$song_id';"
+		sqlite3 -cmd ".timeout 5000" -column -header "$stats_file" "SELECT loved, id, uri FROM song WHERE id='$song_id';"
+		sqlite3 -cmd ".timeout 5000" -batch "$stats_file" "UPDATE song SET loved=$love_val WHERE id='$song_id';"
+		sqlite3 -cmd ".timeout 5000" -column -noheader "$stats_file" "SELECT printf('%5d', loved), id, uri FROM song WHERE id='$song_id';"
 		exit 0
 	fi
 	if [ -z "$song_uri" -o "$song_uri" = "current" ] ; then
-		song_uri=$(mpc current -f %file% | sed -e "s{'{''{g")
-		if [ -z "$song_uri" ] ; then
+		raw_uri=$($mpc_cmd current -f %file%)
+		if [ -z "$raw_uri" ] ; then
 			echo "No song playing and no --uri or --id given" 1>&2
 			exit 1
 		fi
+		song_uri=$(printf '%s' "$raw_uri" | sed -e "s{'{''{g")
 	else
-		song_uri=$(echo "$song_uri" | sed -e "s{'{''{g")
+		song_uri=$(printf '%s' "$song_uri" | sed -e "s{'{''{g")
 	fi
 
-	sqlite3 -column -header "$stats_file" "SELECT loved, id, uri FROM song WHERE uri='${song_uri}';"
-	sqlite3 -batch "$stats_file" "UPDATE song SET loved=$love_val WHERE uri='${song_uri}';"
-	sqlite3 -column -noheader "$stats_file" "SELECT printf('%5d', loved), id, uri FROM song WHERE uri='${song_uri}';"
+	# Record state in /tmp/recent-loved so scrobble-button skips redundant DB update
+	cur_ta=$($mpc_cmd current -f '%title%-%artist%' 2>/dev/null)
+	[ -n "$cur_ta" ] && printf '%s-%s\n' "$cur_ta" "$love_val" > /tmp/recent-loved
+
+	sqlite3 -cmd ".timeout 5000" -column -header "$stats_file" "SELECT loved, id, uri FROM song WHERE uri='${song_uri}';"
+	sqlite3 -cmd ".timeout 5000" -batch "$stats_file" "UPDATE song SET loved=$love_val WHERE uri='${song_uri}';"
+	sqlite3 -cmd ".timeout 5000" -column -noheader "$stats_file" "SELECT printf('%5d', loved), id, uri FROM song WHERE uri='${song_uri}';"
 	exit 0
 fi
 
@@ -353,6 +363,9 @@ fi
 exit 0
 #
 # $Log: karma.in,v $
+# Revision 1.17  2026-12-27 10:08:27+05:30  Cprogrammer
+# record state in /tmp/recent-loved for scrobble-button to dedupe duplicate updates
+#
 # Revision 1.16  2026-12-26 08:45:02+05:30  Cprogrammer
 # added --love, --unlove feature
 #

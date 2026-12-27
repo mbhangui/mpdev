@@ -1,0 +1,496 @@
+#!/usr/bin/env python3
+#
+# $Id: $
+#
+# Co-authored-by: Gemini <noreply@google.com>
+#
+import argparse
+import functools
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import unicodedata
+from collections import Counter, defaultdict
+from datetime import datetime
+
+ROMAN_NUM_RE = re.compile(r"^(?:i{1,3}|iv|v|vi{1,3}|ix|x)$", re.I)
+ARTIST_SPLIT_RE = re.compile(
+    r"(\s*(?:,|;|&|\+|/|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bvs\.?\b)\s*)",
+    re.I,
+)
+NOISE_PAREN_RE = re.compile(
+    r"\((?:from|feat\.?|ft\.?|remaster(?:ed)?|version|\d{4})[^)]*\)",
+    re.I,
+)
+NOISE_BRACKET_RE = re.compile(r"\[(?:remaster(?:ed)?|\d{4}|bonus[^\]]*)\]", re.I)
+HINDI_HINT_RE = re.compile(
+    r"\b(?:dil|pyar|pyaar|ishq|mohabbat|zindagi|raat|chand|chaand|tum|hum|aaj|kal|mere|meri|tere|teri|sanam|jaan|jaane|wafa|bewafa|gham|khwab|naina|aankhon|mehboob|saath|geet|preet|deewana|diwana|raga|raag|thumri|ghazal|bhajan|qawwali|taal|teentaal)\b",
+    re.I,
+)
+
+
+def clean_unicode(text: str) -> str:
+    if not text:
+        return ""
+    text = unicodedata.normalize("NFKC", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def strip_tag_noise(text: str) -> str:
+    s = clean_unicode(text)
+    s = NOISE_PAREN_RE.sub("", s)
+    s = NOISE_BRACKET_RE.sub("", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def match_casing(source: str, target: str) -> str:
+    if not source or not target:
+        return target
+    if source.isupper() and len(source) > 1:
+        return target.upper()
+    if source[0].isupper():
+        return target[0].upper() + target[1:]
+    return target
+
+
+class PhoneticMatcher:
+    def __init__(self, synonyms_path: str | None = None):
+        self.phrase_map: dict[str, str] = {}
+        self.word_map: dict[str, str] = {}
+        self.phrase_patterns: list[tuple[re.Pattern, str]] = []
+        if synonyms_path and os.path.exists(synonyms_path):
+            self._load_synonyms(synonyms_path)
+
+    @staticmethod
+    def _basic_key(text: str) -> str:
+        s = clean_unicode(text).lower()
+        s = re.sub(r"[.\'\"`’‘-]", "", s)
+        return re.sub(r"\s+", " ", s).strip()
+
+    def _load_synonyms(self, path: str) -> None:
+        with open(path, "r", encoding="utf-8") as fh:
+            for raw in fh:
+                line = raw.split("#", 1)[0].strip()
+                if not line:
+                    continue
+                parts = [clean_unicode(p) for p in line.split("|") if clean_unicode(p)]
+                if len(parts) < 2:
+                    continue
+                canonical = parts[0]
+                for variant in parts:
+                    key = self._basic_key(variant)
+                    if not key:
+                        continue
+                    if " " in canonical or " " in variant:
+                        self.phrase_map[key] = canonical
+                    else:
+                        self.word_map[key] = canonical
+
+        for p_key in sorted(self.phrase_map.keys(), key=len, reverse=True):
+            pat = re.compile(r"(?<!\w)" + re.escape(p_key) + r"(?!\w)", re.I)
+            self.phrase_patterns.append((pat, self.phrase_map[p_key]))
+
+    @functools.lru_cache(maxsize=None)
+    def apply_synonyms(self, text: str, allow_hindi_words: bool = True) -> str:
+        s = clean_unicode(text)
+        if not s:
+            return ""
+
+        full_key = self._basic_key(s)
+        if full_key in self.phrase_map:
+            return self.phrase_map[full_key]
+
+        for pat, canon in self.phrase_patterns:
+            if pat.search(self._basic_key(s)):
+                s = pat.sub(canon, s)
+
+        if not allow_hindi_words:
+            return s
+
+        tokens = s.split(" ")
+        out = []
+        for tok in tokens:
+            m = re.match(r"^([^A-Za-z0-9]*)([A-Za-z0-9'.-]+)([^A-Za-z0-9]*)$", tok)
+            if not m:
+                out.append(tok)
+                continue
+            pre, core, post = m.groups()
+            w_key = self._basic_key(core)
+            if w_key in self.word_map:
+                canon = self.word_map[w_key]
+                out.append(f"{pre}{match_casing(core, canon)}{post}")
+            else:
+                out.append(tok)
+        return " ".join(out)
+
+    @functools.lru_cache(maxsize=None)
+    def phonetic_key(
+        self,
+        text: str,
+        strip_noise: bool = True,
+        strict_endings: bool = False,
+        allow_hindi_words: bool = True,
+    ) -> str:
+        if not text:
+            return ""
+        s = strip_tag_noise(text) if strip_noise else clean_unicode(text)
+        s = self.apply_synonyms(s, allow_hindi_words=allow_hindi_words).lower()
+        s = re.sub(r"[^a-z0-9\s]", " ", s)
+        s = re.sub(r"\s+", " ", s).strip()
+        if not s:
+            return ""
+
+        tokens = []
+        for tok in s.split():
+            if ROMAN_NUM_RE.match(tok) or tok.isdigit():
+                tokens.append(tok)
+                continue
+
+            if allow_hindi_words and tok in self.word_map:
+                tok = self.word_map[tok].lower()
+
+            t = tok
+            t = re.sub(r"aa+", "a", t)
+            t = re.sub(r"(?:ee|ii|ie|ei|ey)+", "i", t)
+            if strict_endings:
+                t = re.sub(r"(?:oo|uu)+", "u", t)
+                t = re.sub(r"ai", "e", t)
+            else:
+                t = re.sub(r"(?:oo|uu|ou|ow)+", "u", t)
+                t = re.sub(r"ai", "e", t)
+                t = re.sub(r"au", "o", t)
+
+            t = t.replace("chh", "ch")
+            t = t.replace("sh", "s")
+            t = t.replace("ph", "f")
+            t = t.replace("bh", "b")
+            t = t.replace("dh", "d")
+            t = t.replace("gh", "g")
+            t = t.replace("jh", "j")
+            t = t.replace("kh", "k")
+            t = t.replace("th", "t")
+            t = t.replace("q", "k")
+            t = t.replace("z", "j")
+            t = t.replace("w", "v")
+            t = t.replace("x", "ks")
+
+            # Nasalization n/m before stops (Bhonsle -> Bhosle)
+            t = re.sub(r"([aeiou])[nm]([bcdfgjklpqrstv])", r"\1\2", t)
+
+            # Collapse duplicate adjacent consonants
+            t = re.sub(r"([a-z])\1+", r"\1", t)
+
+            # Only trim trailing vowels on longer words (>=5 chars) and never when strict_endings=True
+            if not strict_endings and len(t) >= 5 and t[-1] in ("e", "i", "y", "a"):
+                t = t[:-1]
+
+            tokens.append(t)
+
+        return " ".join(tokens)
+def is_hindi_context(uri: str, text: str) -> bool:
+    if uri and re.match(r"^(?:Hindi|Indian|Marathi|Ghazal|Bollywood)", uri, re.I):
+        return True
+    return bool(HINDI_HINT_RE.search(text or ""))
+
+def normalize_artist_field(
+    raw_artist: str, matcher: PhoneticMatcher
+) -> tuple[str, str]:
+    if not raw_artist:
+        return "", ""
+    cleaned = clean_unicode(raw_artist)
+    # Do not split tightly-bound short tokens like AC/DC
+    if re.fullmatch(r"[A-Z0-9]{1,4}/[A-Z0-9]{1,4}", cleaned):
+        canon = matcher.apply_synonyms(cleaned, allow_hindi_words=False)
+        sig = matcher.phonetic_key(canon, strip_noise=False, strict_endings=True, allow_hindi_words=False)
+        return canon, sig
+
+    chunks = ARTIST_SPLIT_RE.split(cleaned)
+    rebuilt = []
+    sig_parts = []
+    for idx, part in enumerate(chunks):
+        if idx % 2 == 1:
+            raw_sep = part
+            sep = re.sub(r"\s+", " ", raw_sep).strip()
+            if sep in (",", ";"):
+                rebuilt.append(f"{sep} ")
+            elif sep == "/" and not raw_sep.startswith(" ") and not raw_sep.endswith(" "):
+                rebuilt.append("/")
+            else:
+                rebuilt.append(f" {sep} ")
+        else:
+            p = part.strip()
+            if not p:
+                continue
+            canon_p = matcher.apply_synonyms(p, allow_hindi_words=False)
+            rebuilt.append(canon_p)
+            p_key = matcher.phonetic_key(
+                canon_p, strip_noise=False, strict_endings=True, allow_hindi_words=False
+            )
+            if p_key:
+                sig_parts.append(p_key)
+
+    display = re.sub(r"\s+", " ", "".join(rebuilt)).strip()
+    return display, " | ".join(sorted(sig_parts))
+
+def choose_canonical_label(
+    values: list[str], matcher: PhoneticMatcher, allow_hindi: bool = True
+) -> str:
+    synonym_hits = []
+    cleaned = []
+    for v in values:
+        c = clean_unicode(v)
+        if not c:
+            continue
+        cleaned.append(c)
+        mapped = matcher.apply_synonyms(c, allow_hindi_words=allow_hindi)
+        if mapped != c:
+            synonym_hits.append(mapped)
+
+    if synonym_hits:
+        return Counter(synonym_hits).most_common(1)[0][0]
+
+    if not cleaned:
+        return ""
+
+    counts = Counter(cleaned)
+    return sorted(
+        counts.keys(),
+        key=lambda s: (
+            counts[s],
+            0 if (s.isupper() or s.islower()) else 1,
+            len(s),
+        ),
+        reverse=True,
+    )[0]
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Detect and standardize phonetic duplicate Artist, Album, and Title tags in stats.db"
+    )
+    parser.add_argument(
+        "--db",
+        default=os.path.expanduser("~/.mpdev/stats.db"),
+        help="Path to stats.db (default: ~/.mpdev/stats.db)",
+    )
+    parser.add_argument(
+        "--synonyms",
+        default=os.path.expanduser("~/.mpdev/hindi_synonyms.txt"),
+        help="Pipe-delimited phonetic equivalence file (default: ~/.mpdev/hindi_synonyms.txt)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Report proposed changes and duplicate song clusters without modifying stats.db",
+    )
+    parser.add_argument(
+        "--backup",
+        action="store_true",
+        help="Create a timestamped backup of stats.db before applying updates",
+    )
+    parser.add_argument(
+        "--field",
+        choices=["all", "artist", "album", "title"],
+        default="all",
+        help="Limit standardization to a specific metadata field (default: all)",
+    )
+    args = parser.parse_args()
+
+    if not os.path.exists(args.db):
+        print(f"Error: database not found at {args.db}", file=sys.stderr)
+        sys.exit(1)
+
+    matcher = PhoneticMatcher(args.synonyms)
+    conn = sqlite3.connect(args.db)
+    conn.row_factory = sqlite3.Row
+    cur = conn.cursor()
+
+    rows = cur.execute(
+        "SELECT id, uri, artist, album, title, play_count, loved, karma FROM song"
+    ).fetchall()
+
+    artist_clusters = defaultdict(list)
+    album_clusters = defaultdict(list)
+    title_clusters = defaultdict(list)
+    song_dupes = defaultdict(list)
+
+    album_hindi_ctx = defaultdict(bool)
+    title_hindi_ctx = defaultdict(bool)
+
+    for r in rows:
+        uri = r["uri"] or ""
+        artist = r["artist"] or ""
+        album = r["album"] or ""
+        title = r["title"] or ""
+
+        a_sig = ""
+        if artist:
+            _, a_sig = normalize_artist_field(artist, matcher)
+            if a_sig:
+                artist_clusters[a_sig].append(artist)
+
+        if album:
+            h_ctx = is_hindi_context(uri, album)
+            al_key = matcher.phonetic_key(
+                album, strip_noise=True, strict_endings=True, allow_hindi_words=h_ctx
+            )
+            if al_key:
+                album_clusters[al_key].append(album)
+                if h_ctx:
+                    album_hindi_ctx[al_key] = True
+
+        t_dupe_key = ""
+        if title:
+            h_ctx = is_hindi_context(uri, title)
+            t_std_key = matcher.phonetic_key(
+                title, strip_noise=True, strict_endings=True, allow_hindi_words=h_ctx
+            )
+            if t_std_key:
+                title_clusters[t_std_key].append(title)
+                if h_ctx:
+                    title_hindi_ctx[t_std_key] = True
+
+            t_dupe_key = matcher.phonetic_key(
+                title, strip_noise=True, strict_endings=False, allow_hindi_words=h_ctx
+            )
+
+        if t_dupe_key:
+            song_dupes[(t_dupe_key, a_sig)].append(r)
+    def build_replacement_map(clusters, is_artist=False, ctx_map=None):
+        repl = {}
+        for key, raw_vals in clusters.items():
+            allow_h = True if is_artist else bool(ctx_map and ctx_map.get(key))
+            if is_artist:
+                norm_vals = [normalize_artist_field(v, matcher)[0] for v in raw_vals]
+            else:
+                norm_vals = [
+                    matcher.apply_synonyms(clean_unicode(v), allow_hindi_words=allow_h)
+                    for v in raw_vals
+                ]
+
+            canonical = choose_canonical_label(
+                norm_vals, matcher, allow_hindi=(False if is_artist else allow_h)
+            )
+            for orig in set(raw_vals):
+                if orig != canonical:
+                    repl[orig] = canonical
+        return repl
+
+    artist_repl = (
+        build_replacement_map(artist_clusters, is_artist=True)
+        if args.field in ("all", "artist")
+        else {}
+    )
+    album_repl = (
+        build_replacement_map(album_clusters, ctx_map=album_hindi_ctx)
+        if args.field in ("all", "album")
+        else {}
+    )
+    title_repl = (
+        build_replacement_map(title_clusters, ctx_map=title_hindi_ctx)
+        if args.field in ("all", "title")
+        else {}
+    )
+
+    def print_cluster_section(label, clusters, repl_map):
+        print(f"\n=== {label} VARIATIONS ===")
+        shown = 0
+        for key, vals in sorted(clusters.items()):
+            distinct = sorted(set(vals))
+            needs_fix = any(v in repl_map for v in distinct)
+            if len(distinct) > 1 or needs_fix:
+                shown += 1
+                sample_target = repl_map.get(distinct[0], distinct[0])
+                counts = Counter(vals)
+                breakdown = ", ".join(f'"{v}" ({counts[v]})' for v in distinct)
+                print(f'  [{key}] -> "{sample_target}"')
+                print(f"      Variants: {breakdown}")
+        if shown == 0:
+            print("  No variations detected.")
+
+    if args.field in ("all", "artist"):
+        print_cluster_section("ARTIST", artist_clusters, artist_repl)
+    if args.field in ("all", "album"):
+        print_cluster_section("ALBUM", album_clusters, album_repl)
+    if args.field in ("all", "title"):
+        print_cluster_section("TITLE", title_clusters, title_repl)
+
+    print("\n=== DUPLICATE SONG CLUSTERS (Same Phonetic Title + Artist) ===")
+    dupe_groups = 0
+    for (t_key, a_key), group in sorted(song_dupes.items()):
+        if len(group) > 1:
+            dupe_groups += 1
+            print(f"\n  Cluster [{a_key} :: {t_key}] ({len(group)} tracks):")
+            for g in group:
+                print(
+                    f"    id={g['id']} | plays={g['play_count']} | loved={g['loved']} | karma={g['karma']} | "
+                    f"Artist='{g['artist']}' | Album='{g['album']}' | Title='{g['title']}'"
+                )
+                print(f"      URI: {g['uri']}")
+    if dupe_groups == 0:
+        print("  No duplicate song clusters found.")
+
+    updates = []
+    for r in rows:
+        new_artist = (
+            artist_repl.get(r["artist"], r["artist"]) if r["artist"] else r["artist"]
+        )
+        new_album = (
+            album_repl.get(r["album"], r["album"]) if r["album"] else r["album"]
+        )
+        new_title = (
+            title_repl.get(r["title"], r["title"]) if r["title"] else r["title"]
+        )
+
+        if (new_artist, new_album, new_title) != (r["artist"], r["album"], r["title"]):
+            updates.append((new_artist, new_album, new_title, r["id"], r))
+
+    print("\n=== SUMMARY ===")
+    print(f"Total songs scanned : {len(rows)}")
+    print(f"Duplicate clusters  : {dupe_groups}")
+    print(f"Rows to standardize : {len(updates)}")
+
+    if args.dry_run:
+        print("\n[--dry-run] No changes written to stats.db.")
+        if updates:
+            print("Sample proposed row updates (up to 25):")
+            for new_a, new_al, new_t, row_id, old in updates[:25]:
+                print(f"  id={row_id}:")
+                if old["artist"] != new_a:
+                    print(f"    artist: '{old['artist']}' -> '{new_a}'")
+                if old["album"] != new_al:
+                    print(f"    album : '{old['album']}' -> '{new_al}'")
+                if old["title"] != new_t:
+                    print(f"    title : '{old['title']}' -> '{new_t}'")
+        conn.close()
+        return
+
+    if not updates:
+        print("Database is already standardized. Nothing to update.")
+        conn.close()
+        return
+
+    if args.backup:
+        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_path = f"{args.db}.bak.{ts}"
+        shutil.copy2(args.db, backup_path)
+        print(f"Backup saved to {backup_path}")
+
+    sql_params = [(item[0], item[1], item[2], item[3]) for item in updates]
+    cur.executemany(
+        "UPDATE song SET artist = ?, album = ?, title = ? WHERE id = ?",
+        sql_params,
+    )
+    conn.commit()
+    conn.close()
+    print(f"Successfully updated {len(updates)} rows in {args.db}.")
+
+
+if __name__ == "__main__":
+    main()
+
+#
+# $Log: $
+#

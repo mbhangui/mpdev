@@ -116,6 +116,7 @@ install -m 0644 %{name}-rpm.info %{buildroot}%{sysconfdir}/mpdev/%{name}-rpm.inf
 %attr(755,root,root)                    %{libexecdir}/mpdev/output
 %attr(755,root,root)                    %{libexecdir}/mpdev/mixer
 %attr(755,root,root)                    %{libexecdir}/mpdev/lcd_display
+%attr(755,root,root)                    %{libexecdir}/mpdev/fixdupes
 %attr(644,root,root)                    %{sysconfdir}/mpdev/mpd_local.te
 %attr(644,root,root)                    %{sysconfdir}/mpdev/%{name}-release
 %attr(644,root,root)                    %{sysconfdir}/mpdev/%{name}-rpm.info

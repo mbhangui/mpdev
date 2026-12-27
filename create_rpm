@@ -1,6 +1,9 @@
 #!/bin/sh
 #
 # $Log: create_rpm,v $
+# Revision 1.7  2026-12-27 10:06:35+05:30  Cprogrammer
+# fixed create_rpm
+#
 # Revision 1.6  2026-12-25 11:07:50+05:30  Cprogrammer
 # fixed create_rpm
 #
@@ -20,7 +23,7 @@
 # Initial revision
 #
 #
-# $Id: create_rpm,v 1.6 2026-12-25 11:07:50+05:30 Cprogrammer Exp mbhangui $
+# $Id: create_rpm,v 1.7 2026-12-27 10:06:35+05:30 Cprogrammer Exp mbhangui $
 #
 version=$(cat conf-version)
 
@@ -53,6 +56,9 @@ while test $# -gt 0; do
     shift
 done
 
+if [ -z "$release" ] ; then
+	release=$(cat conf-release)
+fi
 if test -f $HOME/.rpmmacros
 then
 	topdir=`grep ^%_topdir $HOME/.rpmmacros | awk '{print $2}'`
@@ -110,28 +116,10 @@ if [ $copy_src -eq 1 ] ; then
 fi
 
 dist=`uname -r |cut -d . -f4`
-if [ -z "$release" ] ; then
-	if [ -f /usr/bin/mpdev ] ; then
-		mdist=$(rpm -qf /usr/bin/mpdev|cut -d- -f3|cut -d. -f3)
-		if [ " $dist" = " $mdist" ] ; then
-			mversion=$(rpm -qf /usr/bin/mpdev|cut -d- -f2)
-			if [ "$mversion" = "$version" ] ; then
-				release=$(rpm -qf /usr/bin/mpdev | cut -d- -f3 | cut -d. -f2)
-				release=$(expr $release + 1)
-			else
-				release=1
-			fi
-		else
-			release=1
-		fi
-	else
-		release=1
-	fi
-fi
 
 # /usr/local/src/
 cd ..
-echo -n "Build RPM for mpdev-"$version"-1."$release" (Y/N) - "
+echo -n "Build RPM for mpdev-"$version"-"$release" (Y/N) - "
 read key
 if [ " $key" = " Y" -o " $key" = " y" ] ; then
 	tmprel=`cat mpdev/conf-release 2>/dev/null`
@@ -147,24 +135,24 @@ if [ " $key" = " Y" -o " $key" = " y" ] ; then
 	fi
 	build_arch=`rpmbuild --showrc|grep "^build arch" | awk '{print $4}'`
 	if [ $verbose -eq 0 ] ; then
-		echo "rpmbuild -ba $clean --quiet /tmp/mpdev.spec"
-		rpmbuild -ba $clean --quiet /tmp/mpdev.spec
+		echo "rpmbuild -bb $clean --quiet /tmp/mpdev.spec"
+		rpmbuild -bb $clean --quiet /tmp/mpdev.spec
 	else
-		echo "rpmbuild -ba $clean --quiet /tmp/mpdev.spec"
-		rpmbuild -ba $clean /tmp/mpdev.spec
+		echo "rpmbuild -bb $clean --quiet /tmp/mpdev.spec"
+		rpmbuild -bb $clean /tmp/mpdev.spec
 	fi
 	if [ $? -eq 0 ] ; then
 		/bin/rm /tmp/mpdev.spec
-		rpm --addsign $rpmbuild/RPMS/$build_arch/mpdev-"$version"-"1.$release".$dist.$build_arch.rpm
-		echo -n "RPM lint for mpdev-"$version"-1."$release" (Y/N) - "
+		rpm --addsign $rpmbuild/RPMS/$build_arch/mpdev-"$version"-"$release".$dist.$build_arch.rpm
+		echo -n "RPM lint for mpdev-"$version"-"$release" (Y/N) - "
 		read key
 		if [ " $key" = " Y" -o " $key" = " y" ] ; then
 			(
 			echo mpdev
-			rpmlint $rpmbuild/RPMS/$build_arch/mpdev-"$version"-"1.$release".$dist.$build_arch.rpm
+			rpmlint $rpmbuild/RPMS/$build_arch/mpdev-"$version"-"$release".$dist.$build_arch.rpm
 			echo ------------------------
-			echo mpdev-"$version"-"1.$release".$dist.src.rpm
-			rpmlint $rpmbuild/SRPMS/mpdev-"$version"-"1.$release".$dist.src.rpm
+			echo mpdev-"$version"-"release".$dist.src.rpm
+			rpmlint $rpmbuild/SRPMS/mpdev-"$version"-"$release".$dist.src.rpm
 			echo ------------------------
 			) 2>&1 | less
 		fi
