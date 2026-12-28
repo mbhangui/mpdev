@@ -10,6 +10,7 @@ Package: mpdev
 Architecture: any
 Pre-Depends: daemontools
 Depends: mpc, mpd, sqlite3, coreutils, ${shlibs:Depends}, ${misc:Depends}
+Recommends: python3-mutagen
 Description: MPD Event Watcher
  mpdev is a daemon, written in C, that watches a Music Player Daemon events,
  using mpd's idle command and execs user defined script on event changes.

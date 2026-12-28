@@ -1,0 +1,137 @@
+.\" vim: tw=75
+.TH fixsongs 1
+.SH NAME
+fixsongs \- Standardize phonetic and misspelled metadata tags in stats.db
+
+.SH SYNOPSIS
+.B fixsongs
+[
+.B \-\-db
+.I path
+]
+[
+.B \-\-synonyms
+.I path
+]
+[
+.B \-\-update\-tags
+]
+[
+.B \-\-music\-dir
+.I path
+]
+[
+.B \-\-field
+.I all|artist|album|title
+]
+[
+.B \-\-dry\-run
+]
+[
+.B \-\-backup
+]
+
+.SH DESCRIPTION
+\fBfixsongs\fR(1) scans the \fIsong\fR table in the \fBmpdev\fR(1) SQLite
+database (\fIstats.db\fR) to detect and standardize phonetic variations,
+transliteration differences, and common spelling typos in the \fIartist\fR,
+\fIalbum\fR, and \fItitle\fR columns without renaming audio files on disk.
+
+It combines an algorithmic phonetic normalizer (supporting both English
+and Hindi/Hinglish transliterations) with pipe-delimited equivalence rules
+loaded from \fI/etc/mpdev/synonyms.txt\fR and overridden or extended by
+\fI$HOME/.mpdev/synonyms.txt\fR.
+
+For each cluster of equivalent spellings, \fBfixsongs\fR(1) selects the
+canonical spelling defined first in the active synonyms files, or falls back
+to the most frequently occurring mixed-case spelling in \fIstats.db\fR. It
+also reports duplicate song clusters sharing the same phonetic title and
+artist along with their play counts, loved status, karma, and URIs.
+
+.SH OPTIONS
+.TP
+\fB\-\-db\fR \fIpath\fR
+Path to the \fIstats.db\fR SQLite database. If omitted, \fBfixsongs\fR(1)
+checks \fI$HOME/.mpdev/stats.db\fR first, then resolves the directory from
+\fI$STICKER_FILE\fR or the \fIsticker_file\fR setting in
+\fI/etc/mpd.conf\fR(5).
+.TP
+\fB\-\-synonyms\fR \fIpath\fR
+Use a single custom pipe-delimited equivalence file instead of loading
+\fI/etc/mpdev/synonyms.txt\fR and \fI$HOME/.mpdev/synonyms.txt\fR.
+.TP
+\fB\-\-update\-tags\fR
+Write the standardized \fIartist\fR, \fIalbum\fR, and \fItitle\fR metadata
+tags directly back into the underlying audio files (FLAC, MP3, DSF, M4A,
+Ogg, Opus) using Python \fBmutagen\fR without renaming the files on disk.
+This ensures \fBmpd\fR(1) and \fBmpdev_update\fR(1) retain the standardized
+tags on future rescans.
+.TP
+\fB\-\-music\-dir\fR \fIpath\fR
+Root directory of the MPD music library used to resolve relative track URIs
+when \fB\-\-update\-tags\fR is specified. Defaults to \fImusic_directory\fR
+from \fI/etc/mpd.conf\fR(5).
+.TP
+\fB\-\-field\fR \fIall|artist|album|title\fR
+Restrict tag standardization to a single metadata field (\fIartist\fR,
+\fIalbum\fR, or \fItitle\fR), or process all three fields (\fIall\fR, the
+default).
+.TP
+\fB\-\-dry\-run\fR
+Display detected artist, album, and title variation clusters, duplicate
+song clusters, and sample row updates without modifying \fIstats.db\fR.
+.TP
+\fB\-\-backup\fR
+Create a timestamped backup copy (\fIstats.db.bak.YYYYMMDD_HHMMSS\fR)
+before committing updates to \fIstats.db\fR.
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Display a usage summary and exit.
+
+.SH SYNONYMS FILE FORMAT
+Equivalence files contain one rule per line, with pipe-separated
+(\fB|\fR) variants. The first entry on each line defines the canonical
+spelling applied during standardization. Comments begin with \fB#\fR.
+
+Lines under a \fB[global]\fR header (the default) apply to all tracks,
+artists, and albums. Single-word rules placed under a \fB[hindi]\fR header
+apply only when Hindi or Indian musical context is detected in the URI or
+metadata, preventing false collisions with English words.
+
+.SH EXAMPLES
+Preview proposed tag standardizations and duplicate song clusters without
+modifying the database:
+.EX
+fixsongs --dry-run
+.EE
+
+Create a backup and standardize all artist, album, and title tags:
+.EX
+fixsongs --backup
+.EE
+
+Standardize only artist names using a custom database path:
+.EX
+fixsongs --db /var/lib/mpd/stats.db --field artist --backup
+.EE
+
+.SH FILES
+.TP
+\fI/etc/mpdev/synonyms.txt\fR
+System-wide default phonetic and spelling equivalence rules installed by
+\fBmpdev\fR.
+.TP
+\fI$HOME/.mpdev/synonyms.txt\fR
+Optional per-user equivalence rules loaded after \fI/etc/mpdev/synonyms.txt\fR
+to override or extend system defaults.
+
+.SH RETURN VALUE
+\fBfixsongs\fR(1) returns 0 on success and non-zero on error.
+
+.SH SEE ALSO
+mpdev(1),
+mpdev_update(1),
+mpdplaylist(1),
+karma(1),
+mpd.conf(5),
+sqlite3(1)

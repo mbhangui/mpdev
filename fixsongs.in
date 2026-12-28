@@ -1,9 +1,4 @@
 #!/usr/bin/env python3
-#
-# $Id: $
-#
-# Co-authored-by: Gemini <noreply@google.com>
-#
 import argparse
 import functools
 import os
@@ -14,6 +9,10 @@ import sys
 import unicodedata
 from collections import Counter, defaultdict
 from datetime import datetime
+
+SYSCONFDIR = "@sysconfdir@" if not "@sysconfdir@".startswith("@") else "/etc"
+DEFAULT_SYS_SYNONYMS = os.path.join(SYSCONFDIR, "mpdev", "synonyms.txt")
+DEFAULT_USER_SYNONYMS = os.path.expanduser("~/.mpdev/synonyms.txt")
 
 ROMAN_NUM_RE = re.compile(r"^(?:i{1,3}|iv|v|vi{1,3}|ix|x)$", re.I)
 ARTIST_SPLIT_RE = re.compile(
@@ -30,20 +29,17 @@ HINDI_HINT_RE = re.compile(
     re.I,
 )
 
-
 def clean_unicode(text: str) -> str:
     if not text:
         return ""
     text = unicodedata.normalize("NFKC", text)
     return re.sub(r"\s+", " ", text).strip()
 
-
 def strip_tag_noise(text: str) -> str:
     s = clean_unicode(text)
     s = NOISE_PAREN_RE.sub("", s)
     s = NOISE_BRACKET_RE.sub("", s)
     return re.sub(r"\s+", " ", s).strip()
-
 
 def match_casing(source: str, target: str) -> str:
     if not source or not target:
@@ -54,14 +50,52 @@ def match_casing(source: str, target: str) -> str:
         return target[0].upper() + target[1:]
     return target
 
+def get_mpd_conf_setting(key: str) -> str:
+    mpd_conf = os.path.join(SYSCONFDIR, "mpd.conf")
+    if os.path.exists(mpd_conf):
+        with open(mpd_conf, "r", encoding="utf-8", errors="ignore") as fh:
+            for line in fh:
+                m = re.match(rf'^\s*{re.escape(key)}\s+"?([^"\s]+)"?', line)
+                if m:
+                    return m.group(1)
+    return ""
+
+def resolve_default_db() -> str:
+    home_db = os.path.expanduser("~/.mpdev/stats.db")
+    if os.path.exists(home_db):
+        return home_db
+    sticker = os.environ.get("STICKER_FILE", "") or get_mpd_conf_setting("sticker_file")
+    if sticker:
+        candidate = os.path.join(os.path.dirname(sticker), "stats.db")
+        if os.path.exists(candidate):
+            return candidate
+    return home_db
+
+def resolve_default_music_dir() -> str:
+    md = get_mpd_conf_setting("music_directory")
+    if md:
+        return os.path.expanduser(md)
+    mdrive = os.environ.get("MDRIVE", "")
+    if mdrive and os.path.isdir(os.path.join(mdrive, "Music")):
+        return os.path.join(mdrive, "Music")
+    return ""
 
 class PhoneticMatcher:
-    def __init__(self, synonyms_path: str | None = None):
+    def __init__(self, synonym_paths: list[str]):
         self.phrase_map: dict[str, str] = {}
-        self.word_map: dict[str, str] = {}
+        self.global_word_map: dict[str, str] = {}
+        self.hindi_word_map: dict[str, str] = {}
         self.phrase_patterns: list[tuple[re.Pattern, str]] = []
-        if synonyms_path and os.path.exists(synonyms_path):
-            self._load_synonyms(synonyms_path)
+        self.loaded_files: list[str] = []
+
+        for path in synonym_paths:
+            if path and os.path.exists(path):
+                self._load_synonyms(path)
+                self.loaded_files.append(path)
+
+        for p_key in sorted(self.phrase_map.keys(), key=len, reverse=True):
+            pat = re.compile(r"(?<!\w)" + re.escape(p_key) + r"(?!\w)", re.I)
+            self.phrase_patterns.append((pat, self.phrase_map[p_key]))
 
     @staticmethod
     def _basic_key(text: str) -> str:
@@ -70,8 +104,16 @@ class PhoneticMatcher:
         return re.sub(r"\s+", " ", s).strip()
 
     def _load_synonyms(self, path: str) -> None:
+        section = "global"
         with open(path, "r", encoding="utf-8") as fh:
             for raw in fh:
+                stripped = raw.strip()
+                if stripped.lower() == "[hindi]":
+                    section = "hindi"
+                    continue
+                if stripped.lower() in ("[global]", "[artists]", "[english]"):
+                    section = "global"
+                    continue
                 line = raw.split("#", 1)[0].strip()
                 if not line:
                     continue
@@ -85,13 +127,10 @@ class PhoneticMatcher:
                         continue
                     if " " in canonical or " " in variant:
                         self.phrase_map[key] = canonical
+                    elif section == "hindi":
+                        self.hindi_word_map[key] = canonical
                     else:
-                        self.word_map[key] = canonical
-
-        for p_key in sorted(self.phrase_map.keys(), key=len, reverse=True):
-            pat = re.compile(r"(?<!\w)" + re.escape(p_key) + r"(?!\w)", re.I)
-            self.phrase_patterns.append((pat, self.phrase_map[p_key]))
-
+                        self.global_word_map[key] = canonical
     @functools.lru_cache(maxsize=None)
     def apply_synonyms(self, text: str, allow_hindi_words: bool = True) -> str:
         s = clean_unicode(text)
@@ -106,9 +145,6 @@ class PhoneticMatcher:
             if pat.search(self._basic_key(s)):
                 s = pat.sub(canon, s)
 
-        if not allow_hindi_words:
-            return s
-
         tokens = s.split(" ")
         out = []
         for tok in tokens:
@@ -118,8 +154,11 @@ class PhoneticMatcher:
                 continue
             pre, core, post = m.groups()
             w_key = self._basic_key(core)
-            if w_key in self.word_map:
-                canon = self.word_map[w_key]
+            if w_key in self.global_word_map:
+                canon = self.global_word_map[w_key]
+                out.append(f"{pre}{match_casing(core, canon)}{post}")
+            elif allow_hindi_words and w_key in self.hindi_word_map:
+                canon = self.hindi_word_map[w_key]
                 out.append(f"{pre}{match_casing(core, canon)}{post}")
             else:
                 out.append(tok)
@@ -148,8 +187,10 @@ class PhoneticMatcher:
                 tokens.append(tok)
                 continue
 
-            if allow_hindi_words and tok in self.word_map:
-                tok = self.word_map[tok].lower()
+            if tok in self.global_word_map:
+                tok = self.global_word_map[tok].lower()
+            elif allow_hindi_words and tok in self.hindi_word_map:
+                tok = self.hindi_word_map[tok].lower()
 
             t = tok
             t = re.sub(r"aa+", "a", t)
@@ -176,19 +217,16 @@ class PhoneticMatcher:
             t = t.replace("w", "v")
             t = t.replace("x", "ks")
 
-            # Nasalization n/m before stops (Bhonsle -> Bhosle)
             t = re.sub(r"([aeiou])[nm]([bcdfgjklpqrstv])", r"\1\2", t)
-
-            # Collapse duplicate adjacent consonants
             t = re.sub(r"([a-z])\1+", r"\1", t)
 
-            # Only trim trailing vowels on longer words (>=5 chars) and never when strict_endings=True
             if not strict_endings and len(t) >= 5 and t[-1] in ("e", "i", "y", "a"):
                 t = t[:-1]
 
             tokens.append(t)
 
         return " ".join(tokens)
+
 def is_hindi_context(uri: str, text: str) -> bool:
     if uri and re.match(r"^(?:Hindi|Indian|Marathi|Ghazal|Bollywood)", uri, re.I):
         return True
@@ -200,10 +238,11 @@ def normalize_artist_field(
     if not raw_artist:
         return "", ""
     cleaned = clean_unicode(raw_artist)
-    # Do not split tightly-bound short tokens like AC/DC
     if re.fullmatch(r"[A-Z0-9]{1,4}/[A-Z0-9]{1,4}", cleaned):
         canon = matcher.apply_synonyms(cleaned, allow_hindi_words=False)
-        sig = matcher.phonetic_key(canon, strip_noise=False, strict_endings=True, allow_hindi_words=False)
+        sig = matcher.phonetic_key(
+            canon, strip_noise=False, strict_endings=True, allow_hindi_words=False
+        )
         return canon, sig
 
     chunks = ARTIST_SPLIT_RE.split(cleaned)
@@ -265,30 +304,71 @@ def choose_canonical_label(
         reverse=True,
     )[0]
 
-
+def write_audio_tags(
+    filepath: str,
+    artist: str | None,
+    album: str | None,
+    title: str | None,
+    mutagen_mod,
+) -> tuple[bool, str]:
+    """Write standardized artist/album/title tags to audio file without renaming it."""
+    if not os.path.isfile(filepath):
+        return False, "file not found"
+    try:
+        audio = mutagen_mod.File(filepath, easy=True)
+        if audio is None:
+            return False, "unsupported format"
+        if audio.tags is None:
+            audio.add_tags()
+        if artist:
+            audio["artist"] = [artist]
+        if album:
+            audio["album"] = [album]
+        if title:
+            audio["title"] = [title]
+        audio.save()
+        return True, "ok"
+    except Exception as exc:
+        return False, str(exc)
 def main():
+    default_db = resolve_default_db()
+    default_music_dir = resolve_default_music_dir()
     parser = argparse.ArgumentParser(
-        description="Detect and standardize phonetic duplicate Artist, Album, and Title tags in stats.db"
+        prog="fixsongs",
+        description="Detect and standardize phonetic/misspelled Artist, Album, and Title tags in stats.db",
     )
     parser.add_argument(
         "--db",
-        default=os.path.expanduser("~/.mpdev/stats.db"),
-        help="Path to stats.db (default: ~/.mpdev/stats.db)",
+        default=default_db,
+        help=f"Path to stats.db (default: {default_db})",
     )
     parser.add_argument(
         "--synonyms",
-        default=os.path.expanduser("~/.mpdev/hindi_synonyms.txt"),
-        help="Pipe-delimited phonetic equivalence file (default: ~/.mpdev/hindi_synonyms.txt)",
+        default=None,
+        help=(
+            "Pipe-delimited equivalence file (default: loads "
+            f"{DEFAULT_SYS_SYNONYMS} then overrides with {DEFAULT_USER_SYNONYMS})"
+        ),
     )
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="Report proposed changes and duplicate song clusters without modifying stats.db",
+        help="Report proposed changes and duplicate song clusters without modifying stats.db or files",
     )
     parser.add_argument(
         "--backup",
         action="store_true",
         help="Create a timestamped backup of stats.db before applying updates",
+    )
+    parser.add_argument(
+        "--update-tags",
+        action="store_true",
+        help="Also write corrected Artist, Album, and Title tags to the underlying audio files (without renaming files)",
+    )
+    parser.add_argument(
+        "--music-dir",
+        default=default_music_dir,
+        help=f"Root music directory for --update-tags (default: {default_music_dir or 'auto from mpd.conf'})",
     )
     parser.add_argument(
         "--field",
@@ -302,7 +382,29 @@ def main():
         print(f"Error: database not found at {args.db}", file=sys.stderr)
         sys.exit(1)
 
-    matcher = PhoneticMatcher(args.synonyms)
+    mutagen_mod = None
+    if args.update_tags:
+        if not args.music_dir or not os.path.isdir(args.music_dir):
+            print(
+                f"Error: --update-tags requires a valid --music-dir (got '{args.music_dir}')",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        try:
+            import mutagen as mutagen_mod
+        except ImportError:
+            print(
+                "Error: python3-mutagen is required for --update-tags (install python3-mutagen or pip install mutagen)",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+    if args.synonyms:
+        synonym_paths = [args.synonyms]
+    else:
+        synonym_paths = [DEFAULT_SYS_SYNONYMS, DEFAULT_USER_SYNONYMS]
+
+    matcher = PhoneticMatcher(synonym_paths)
     conn = sqlite3.connect(args.db)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
@@ -350,7 +452,7 @@ def main():
             if t_std_key:
                 title_clusters[t_std_key].append(title)
                 if h_ctx:
-                    title_hindi_ctx[t_std_key] = True
+                    title_hindictx[t_std_key] = True
 
             t_dupe_key = matcher.phonetic_key(
                 title, strip_noise=True, strict_endings=False, allow_hindi_words=h_ctx
@@ -358,6 +460,7 @@ def main():
 
         if t_dupe_key:
             song_dupes[(t_dupe_key, a_sig)].append(r)
+
     def build_replacement_map(clusters, is_artist=False, ctx_map=None):
         repl = {}
         for key, raw_vals in clusters.items():
@@ -409,13 +512,23 @@ def main():
                 print(f"      Variants: {breakdown}")
         if shown == 0:
             print("  No variations detected.")
+        return shown
 
-    if args.field in ("all", "artist"):
+    artist_var_count = (
         print_cluster_section("ARTIST", artist_clusters, artist_repl)
-    if args.field in ("all", "album"):
+        if args.field in ("all", "artist")
+        else 0
+    )
+    album_var_count = (
         print_cluster_section("ALBUM", album_clusters, album_repl)
-    if args.field in ("all", "title"):
+        if args.field in ("all", "album")
+        else 0
+    )
+    title_var_count = (
         print_cluster_section("TITLE", title_clusters, title_repl)
+        if args.field in ("all", "title")
+        else 0
+    )
 
     print("\n=== DUPLICATE SONG CLUSTERS (Same Phonetic Title + Artist) ===")
     dupe_groups = 0
@@ -448,12 +561,19 @@ def main():
             updates.append((new_artist, new_album, new_title, r["id"], r))
 
     print("\n=== SUMMARY ===")
+    print(f"Database scanned    : {args.db}")
+    print(
+        f"Synonyms loaded     : {', '.join(matcher.loaded_files) if matcher.loaded_files else 'none'}"
+    )
     print(f"Total songs scanned : {len(rows)}")
     print(f"Duplicate clusters  : {dupe_groups}")
+    print(f"Title    variations : {title_var_count}")
+    print(f"Artist   variations : {artist_var_count}")
+    print(f"Album    variations : {album_var_count}")
     print(f"Rows to standardize : {len(updates)}")
 
     if args.dry_run:
-        print("\n[--dry-run] No changes written to stats.db.")
+        print("\n[--dry-run] No changes written to stats.db or audio files.")
         if updates:
             print("Sample proposed row updates (up to 25):")
             for new_a, new_al, new_t, row_id, old in updates[:25]:
@@ -464,6 +584,10 @@ def main():
                     print(f"    album : '{old['album']}' -> '{new_al}'")
                 if old["title"] != new_t:
                     print(f"    title : '{old['title']}' -> '{new_t}'")
+                if args.update_tags:
+                    fpath = os.path.join(args.music_dir, old["uri"])
+                    status = "exists" if os.path.isfile(fpath) else "MISSING"
+                    print(f"    file  : {fpath} [{status}]")
         conn.close()
         return
 
@@ -481,16 +605,27 @@ def main():
     sql_params = [(item[0], item[1], item[2], item[3]) for item in updates]
     cur.executemany(
         "UPDATE song SET artist = ?, album = ?, title = ? WHERE id = ?",
-        sql_params,
+                sql_params,
     )
     conn.commit()
     conn.close()
     print(f"Successfully updated {len(updates)} rows in {args.db}.")
 
+    if args.update_tags:
+        tags_ok = 0
+        tags_err = 0
+        for new_a, new_al, new_t, row_id, old in updates:
+            uri = old["uri"] or ""
+            if not uri or uri.startswith(("http://", "https://")):
+                continue
+            fpath = os.path.join(args.music_dir, uri)
+            ok, msg = write_audio_tags(fpath, new_a, new_al, new_t, mutagen_mod)
+            if ok:
+                tags_ok += 1
+            else:
+                tags_err += 1
+                print(f"  TAG WARN id={row_id} ({fpath}): {msg}", file=sys.stderr)
+        print(f"Audio file tags updated: {tags_ok} succeeded, {tags_err} skipped/failed.")
 
 if __name__ == "__main__":
     main()
-
-#
-# $Log: $
-#

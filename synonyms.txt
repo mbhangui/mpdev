@@ -1,0 +1,51 @@
+# System-wide phonetic & spelling equivalence rules for fixsongs(1)
+# Format: Canonical Spelling|Variant 1|Variant 2|...
+# Override or extend per-user in $HOME/.mpdev/synonyms.txt
+
+[global]
+# Indian & Western Artists
+Mohammed Rafi|Mohd. Rafi|Mohd Rafi|Mohammad Rafi|Mohammed Rafiq|Mohammed. Rafi
+Manna Dey|Manna De|Manny De
+Asha Bhosle|Asha Bhonsle
+Lata Mangeshkar|Lata Mangeshker
+Kishore Kumar|Kishor Kumar|Kishore Kumore
+Hemant Kumar|Hemanta Mukherjee|Hemant Mukhopadhyay
+Talat Mahmood|Talat Mehmood
+Geeta Dutt|Geeta Roy|Geet Dutt
+S.D. Burman|SD Burman|S. D. Burman|Sachin Dev Burman
+R.D. Burman|RD Burman|R. D. Burman|Pancham
+Laxmikant-Pyarelal|Laxmikant Pyarelal|Laxmikant - Pyarelal
+Shankar-Jaikishan|Shankar Jaikishan|Shankar - Jaikishan
+Kalyanji-Anandji|Kalyanji Anandji|Kalyanji - Anandji
+S.P. Balasubramanium|S. P. Balasubramanium|SP Balasubramaniam
+U. Shrinivas|U. Srinivas
+Led Zeppelin|Led Zepplin
+Lynyrd Skynyrd|Lynard Skynard
+Def Leppard|Def Leopard
+Jimi Hendrix|Jimmy Hendrix
+Stevie Ray Vaughan|Stevie Ray Vaughn
+Crosby, Stills, Nash & Young|Crosby Stills Nash & Young|Crosby, Stills, Nash and Young
+Simon & Garfunkel|Simon and Garfunkel
+
+[hindi]
+# Context-gated Hindi/Urdu single-word variants (case preserved automatically)
+aaj|aj
+chalte|chhalte|chaltey
+pyaar|pyar|piar
+dil|dill
+mere|merey
+tere|terey
+hum|ham
+tum|toom
+khwab|khwaab|khuwab|khawab
+zindagi|jindagi|zindgi|zindgani
+mohabbat|muhabbat|mohabat|mohobbat
+ishq|ishk
+chand|chaand
+raat|rat
+saath|sath
+geet|git
+preet|prit
+suhana|suhaana
+deewana|diwana|dewana
+pardesi|pardeshi

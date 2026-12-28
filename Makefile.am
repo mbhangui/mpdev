@@ -21,12 +21,12 @@ mpdevbin_SCRIPTS = librefm-scrobbler lastfm-scrobbler mpdplaylist \
 				   transfer_play karma songi mpdhist
 mpdevlibexec_PROGRAMS = mpdev_cleanup mpdev_update
 mpdevlibexec_SCRIPTS = player playpause mpdev_rename output mixer create_service \
-					   lcd_display fixdupes
+					   lcd_display fixsongs
 noinst_DATA = mpdev.spec PKGBUILD
 man_MANS = mpdplaylist.1 mpdev.1 lastfm-scrobbler.1 librefm-scrobbler.1 \
 		 mpdev_update.1 mpdev_cleanup.1 transfer_play.1 \
-		 mpdev_rename.1 karma.1 songi.1 mpdhist.1
-mpdevsysconf_DATA=mpdev-release mpd_local.te
+		 mpdev_rename.1 karma.1 songi.1 mpdhist.1 fixsongs.1
+mpdevsysconf_DATA=mpdev-release mpd_local.te synonyms.txt
 doc_DATA=LICENSE moc-scrobbler-license mpdev.changes README.md
 
 MOSTLYCLEANFILES = mpdev player playpause librefm-scrobbler \
@@ -124,7 +124,7 @@ mixer: mixer.in
 lcd_display: lcd_display.in
 	$(edit) $@.in > $@
 	chmod +x $@
-fixdupes: fixdupes.in
+fixsongs: fixsongs.in
 	$(edit) $@.in > $@
 	chmod +x $@
 
