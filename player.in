@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 #
-# $Id: player.in,v 1.58 2026-12-27 10:08:11+05:30 Cprogrammer Exp mbhangui $
+# $Id: player.in,v 1.59 2026-12-30 15:04:27+05:30 Cprogrammer Exp mbhangui $
 #
 get_mpd_conf_value()
 {
@@ -532,13 +532,19 @@ update_song()
 			fi
 		fi
 		if [ ! "$PLAYER_STATE" = "pause" -a ! "$PLAYER_STATE" = "stop" ] ; then
-			if [ -f "$HOME/.mpdev/smartplaylist.conf" ] ; then
-				if grep -q '^SMART_ENABLED=1' "$HOME/.mpdev/smartplaylist.conf" ; then
-					if [ -x @prefix@/bin/mpdplaylist ] ; then
-						@prefix@/bin/mpdplaylist --smart-refill >/dev/null 2>&1 &
-					elif command -v mpdplaylist >/dev/null 2>&1 ; then
-						mpdplaylist --smart-refill >/dev/null 2>&1 &
-					fi
+			_sconf=""
+			if [ -n "$MDRIVE" ] && [ -f "$MDRIVE/data/smartplaylist.conf" ] ; then
+				_sconf="$MDRIVE/data/smartplaylist.conf"
+			elif [ -f "/autofs/MDrive/data/smartplaylist.conf" ] ; then
+				_sconf="/autofs/MDrive/data/smartplaylist.conf"
+			elif [ -f "$HOME/.mpdev/smartplaylist.conf" ] ; then
+				_sconf="$HOME/.mpdev/smartplaylist.conf"
+			fi
+			if [ -n "$_sconf" ] && grep -q '^SMART_ENABLED=1' "$_sconf" ; then
+				if [ -x @prefix@/bin/mpdplaylist ] ; then
+					@prefix@/bin/mpdplaylist --smart-refill >/dev/null 2>&1 &
+				elif command -v mpdplaylist >/dev/null 2>&1 ; then
+					mpdplaylist --smart-refill >/dev/null 2>&1 &
 				fi
 			fi
 		fi
@@ -714,6 +720,9 @@ fi
 exit 0
 
 # $Log: player.in,v $
+# Revision 1.59  2026-12-30 15:04:27+05:30  Cprogrammer
+# use smartplaylist.conf MDRIVE as alternate location
+#
 # Revision 1.58  2026-12-27 10:08:11+05:30  Cprogrammer
 # use smart playlist for auto-dj feature
 #

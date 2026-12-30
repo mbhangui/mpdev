@@ -1,6 +1,9 @@
 #!/bin/sh
 # 
 # $Log: mpdplaylist.in,v $
+# Revision 1.26  2026-12-30 15:03:43+05:30  Cprogrammer
+# use smartplaylist.conf MDRIVE as alternate location
+#
 # Revision 1.25  2026-12-27 10:08:01+05:30  Cprogrammer
 # added smart playlist feature
 #
@@ -78,7 +81,7 @@
 # Initial revision
 #
 #
-# $Id: mpdplaylist.in,v 1.25 2026-12-27 10:08:01+05:30 Cprogrammer Exp mbhangui $
+# $Id: mpdplaylist.in,v 1.26 2026-12-30 15:03:43+05:30 Cprogrammer Exp mbhangui $
 #
 
 get_mpd_conf_value()
@@ -87,7 +90,20 @@ get_mpd_conf_value()
   sed -e 's{"{{g'
 }
 
-SMART_CONF="$HOME/.mpdev/smartplaylist.conf"
+resolve_smart_conf()
+{
+	if [ -n "$SMART_CONF" ] ; then
+		echo "$SMART_CONF"
+	elif [ -n "$MDRIVE" ] && [ -d "$MDRIVE/data" ] ; then
+		echo "$MDRIVE/data/smartplaylist.conf"
+	elif [ -d "/autofs/MDrive/data" ] ; then
+		echo "/autofs/MDrive/data/smartplaylist.conf"
+	else
+		echo "$HOME/.mpdev/smartplaylist.conf"
+	fi
+}
+
+SMART_CONF=$(resolve_smart_conf)
 
 load_smart_conf()
 {
@@ -113,8 +129,9 @@ load_smart_conf()
 
 save_smart_conf()
 {
-	mkdir -p "$HOME/.mpdev"
-	cat > "$SMART_CONF" <<EOF
+	mkdir -p "$(dirname "$SMART_CONF")"
+	_tmp_conf="${SMART_CONF}.tmp.$$"
+	cat > "$_tmp_conf" <<EOF
 # Smart Playlist / Auto-DJ Configuration for mpdplaylist
 SMART_ENABLED=$SMART_ENABLED
 SMART_TRIGGER_N=$SMART_TRIGGER_N
@@ -131,6 +148,7 @@ SMART_RATED_DAYS_MODE="$SMART_RATED_DAYS_MODE"
 SMART_RATED_DAYS=$SMART_RATED_DAYS
 SMART_MPD_HOST="$SMART_MPD_HOST"
 EOF
+	mv -f "$_tmp_conf" "$SMART_CONF"
 	echo "Saved configuration to $SMART_CONF"
 }
 

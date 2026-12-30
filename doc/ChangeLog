@@ -71,6 +71,8 @@ Release 1.1 Start 30/06/2022 End --/--/----
 38. karma.in: record state in /tmp/recent-loved for scrobble-button to dedupe
     duplicates
 39. mpdplaylist.in, player.in: added smart playlist for audo-dj feature
+- 30/11/2026
+40. mpdplaylist.in, player.in: use smartplaylist.conf MDRIVE as alternate location
 
 * Thu Jun 30 2022 18:32:58 IST Manvendra Bhangui <mpdev@indimail.org> 1.0-1.1%{?dist}
 Release 1.0 Start 02/03/2020 End 30/06/2022
